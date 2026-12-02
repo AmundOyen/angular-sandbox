@@ -16,7 +16,7 @@ import { MatSnackBar } from '@angular/material/snack-bar';
 import { MatTooltipModule } from '@angular/material/tooltip';
 
 import { KanbanColumn, KanbanTask, parseBoardFile, serializeBoard } from './kanban-board';
-import { KanbanStore, Undo } from './kanban-store';
+import { KanbanStore, SyncStatus, Undo } from './kanban-store';
 import { TaskDialog, TaskDialogData, TaskDialogResult } from './task-dialog';
 
 /** Focuses and selects an input once it has rendered. */
@@ -62,9 +62,11 @@ export class Kanban {
 
   protected readonly taskListId = taskListId;
 
+  protected readonly syncInfo = computed(() => SYNC_INFO[this.store.syncStatus()]);
+
   /** Downloads the board as a JSON file named after today's date. */
   protected exportBoard(): void {
-    const blob = new Blob([serializeBoard(this.store.columns())], { type: 'application/json' });
+    const blob = new Blob([serializeBoard(this.store.boardState())], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const link = this.document.createElement('a');
     link.href = url;
@@ -93,15 +95,19 @@ export class Kanban {
       return;
     }
     this.renamingId.set(null);
-    const { columns, tasks, undo } = this.store.mergeBoard(board);
-    if (columns + tasks === 0) {
+    const { columns, tasks, removed, undo } = this.store.mergeBoard(board);
+    if (columns + tasks + removed === 0) {
       this.snackBar.open(`The board already has everything in "${file.name}".`, 'Dismiss', {
         duration: 6000,
       });
       return;
     }
-    const counts = [plural(columns, 'column'), plural(tasks, 'task')].filter(Boolean).join(' and ');
-    this.offerUndo(`Imported ${counts} from "${file.name}"`, undo);
+    const changes = [plural(columns, 'column'), plural(tasks, 'task')].filter(Boolean);
+    const deletions = plural(removed, 'deletion');
+    const message = changes.length
+      ? `Imported ${changes.join(' and ')}${deletions ? ` and ${deletions}` : ''}`
+      : `Imported ${deletions}`;
+    this.offerUndo(`${message} from "${file.name}"`, undo);
   }
 
   protected addColumn(): void {
@@ -184,6 +190,13 @@ export class Kanban {
       .subscribe(() => undo());
   }
 }
+
+const SYNC_INFO: Record<SyncStatus, { icon: string; label: string }> = {
+  connecting: { icon: 'cloud_sync', label: 'Connecting to your account…' },
+  synced: { icon: 'cloud_done', label: 'Saved to your account' },
+  saving: { icon: 'cloud_upload', label: 'Saving…' },
+  error: { icon: 'cloud_off', label: 'Not synced. Changes are kept in this browser.' },
+};
 
 function taskListId(column: KanbanColumn): string {
   return `kanban-tasks-${column.id}`;

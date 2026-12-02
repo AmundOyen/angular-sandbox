@@ -5,7 +5,6 @@
     "ng": "ng",
     "start": "ng serve",
     "build": "ng build",
-    "build:pages": "ng build --base-href /angular-sandbox/",
     "watch": "ng build --watch --configuration development",
     "test": "ng test",
     "generate:icons": "node scripts/generate-material-icons.mjs"
@@ -21,6 +20,7 @@
     "@angular/material": "^22.2.4",
     "@angular/platform-browser": "^22.2.0",
     "@angular/router": "^22.2.0",
+    "firebase": "^13.4.0",
     "rxjs": "~7.8.0",
     "tslib": "^2.3.0"
   },

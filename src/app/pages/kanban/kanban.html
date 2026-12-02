@@ -1,12 +1,24 @@
 <header class="page-header">
   <div class="intro">
-    <h1>Kanban</h1>
+    <div class="title-row">
+      <h1>Kanban</h1>
+      @let sync = syncInfo();
+      <span
+        class="sync-status"
+        role="status"
+        [attr.data-status]="store.syncStatus()"
+        [matTooltip]="sync.label"
+      >
+        <mat-icon aria-hidden="true">{{ sync.icon }}</mat-icon>
+        <span class="sync-label">{{ sync.label }}</span>
+      </span>
+    </div>
     <p class="hint">
       Drag a column by its handle to reorder it, and drag tasks within and between columns. Click a
-      column name to rename it, and a task to edit it. The board is remembered in this browser, and
-      you can export it to a JSON file and import it here or in another browser. Importing merges
-      the file into the board: where both have the same column or task, the most recently updated
-      one wins.
+      column name to rename it, and a task to edit it. The board is saved to your account and syncs
+      across your devices. You can also export it to a JSON file and import it again: importing
+      merges the file into the board, and where both have the same column or task, the most recently
+      updated one wins.
     </p>
   </div>
   <div class="header-actions">

@@ -116,33 +116,67 @@ function clamp(value: number, min: number, max: number): number {
   return Math.min(Math.max(value, min), max);
 }
 
+/** When each deleted column or task was deleted: id → ISO timestamp. */
+export type Tombstones = Readonly<Record<string, string>>;
+
+/** The board together with its deletions, which merges need to tell "deleted" from "not seen yet". */
+export interface BoardState {
+  readonly columns: KanbanBoard;
+  readonly deleted: Tombstones;
+}
+
+/** Returns the tombstones in `value`, dropping malformed entries. */
+export function parseTombstones(value: unknown): Tombstones {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    return {};
+  }
+  return Object.fromEntries(
+    Object.entries(value).flatMap(([id, deletedAt]) =>
+      typeof deletedAt === 'string' && !Number.isNaN(Date.parse(deletedAt))
+        ? [[id, new Date(deletedAt).toISOString()]]
+        : [],
+    ),
+  );
+}
+
+/** Reads a saved or synced board state. Also accepts a bare array of columns, the older format. */
+export function parseBoardState(value: unknown): BoardState | null {
+  if (Array.isArray(value)) {
+    const columns = parseBoard(value);
+    return columns && { columns, deleted: {} };
+  }
+  const state = value as Partial<BoardState> | null;
+  const columns = parseBoard(state?.columns);
+  return columns && { columns, deleted: parseTombstones(state?.deleted) };
+}
+
 /** Identifies an exported board file. */
 export const BOARD_FILE_FORMAT = 'angular-sandbox.kanban';
 export const BOARD_FILE_VERSION = 1;
 
-export interface BoardFile {
+export interface BoardFile extends BoardState {
   readonly format: typeof BOARD_FILE_FORMAT;
   readonly version: number;
   readonly exportedAt: string;
-  readonly columns: KanbanBoard;
 }
 
-/** Serializes the board as the JSON of an exported board file. */
-export function serializeBoard(board: KanbanBoard, exportedAt = new Date()): string {
+/** Serializes the board and its deletions as the JSON of an exported board file. */
+export function serializeBoard(state: BoardState, exportedAt = new Date()): string {
   const file: BoardFile = {
     format: BOARD_FILE_FORMAT,
     version: BOARD_FILE_VERSION,
     exportedAt: exportedAt.toISOString(),
-    columns: board,
+    columns: state.columns,
+    deleted: state.deleted,
   };
   return JSON.stringify(file, null, 2);
 }
 
 /**
- * Reads the board from the text of an exported board file, or from a bare array of columns
- * (the format saved in `localStorage`). Returns `null` if the text is not a valid board.
+ * Reads the board from the text of an exported board file, or from a bare array of columns.
+ * Returns `null` if the text is not a valid board. Files without deletions are fine.
  */
-export function parseBoardFile(text: string): KanbanBoard | null {
+export function parseBoardFile(text: string): BoardState | null {
   let value: unknown;
   try {
     value = JSON.parse(text);
@@ -158,16 +192,19 @@ export function parseBoardFile(text: string): KanbanBoard | null {
     ) {
       return null;
     }
-    value = file.columns;
   }
-  return parseBoard(value);
+  return parseBoardState(value);
 }
 
 export interface MergeResult {
-  readonly board: KanbanBoard;
+  readonly state: BoardState;
   /** How many columns and tasks were added or updated from the incoming board. */
   readonly columns: number;
   readonly tasks: number;
+  /** How many local columns and tasks were removed by deletions on the incoming side. */
+  readonly removed: number;
+  /** Whether the merge changed anything at all, including deletions of items not on the board. */
+  readonly changed: boolean;
 }
 
 /**
@@ -176,30 +213,65 @@ export interface MergeResult {
  * item it follows in the incoming board (or first, if none of those are on the merged board), in
  * the column it is in there. Ties keep the local copy.
  *
- * Items found on only one side are kept, so a delete on one side is undone by a merge with a
- * board that still has the item.
+ * Deletions are merged too: an item is removed if either side deleted it at or after its last
+ * update. An item updated after it was deleted is kept, and so is a deleted column that holds a
+ * task updated after the column was deleted, so no newer work is lost.
  */
-export function mergeBoards(local: KanbanBoard, incoming: KanbanBoard): MergeResult {
-  const localTasks = new Map(local.flatMap((c) => c.tasks.map((t) => [t.id, t] as const)));
-  const columnWins = winners(local, incoming);
+export function mergeBoards(local: BoardState, incoming: BoardState): MergeResult {
+  const deleted = mergeTombstones(local.deleted, incoming.deleted);
+  const alive = (item: { id: string; updatedAt: string }) =>
+    !(item.id in deleted) || Date.parse(item.updatedAt) > Date.parse(deleted[item.id]);
+  /** A deleted column's deletion time, in the shape {@link isNewer} compares. */
+  const deletion = (column: KanbanColumn) => ({ updatedAt: deleted[column.id] });
+
+  const localTasks = new Map(local.columns.flatMap((c) => c.tasks.map((t) => [t.id, t] as const)));
+  const columnWins = winners(local.columns, incoming.columns);
   const taskWins = new Set(
-    incoming.flatMap((column) =>
+    incoming.columns.flatMap((column) =>
       column.tasks.filter((task) => isNewer(task, localTasks.get(task.id))).map((t) => t.id),
     ),
   );
 
   // Place the columns first, then put each column's tasks in place within the merged columns.
-  const columns = mergeOrder(local, incoming, columnWins);
-  const incomingColumns = new Map(incoming.map((column) => [column.id, column]));
-  const board = columns.map((column) => {
-    const kept = (local.find((c) => c.id === column.id)?.tasks ?? []).filter(
-      (task) => !taskWins.has(task.id),
+  const incomingColumns = new Map(incoming.columns.map((column) => [column.id, column]));
+  const columns = mergeOrder(local.columns, incoming.columns, columnWins)
+    .map((column) => {
+      const kept = (local.columns.find((c) => c.id === column.id)?.tasks ?? []).filter(
+        (task) => !taskWins.has(task.id),
+      );
+      const arriving = incomingColumns.get(column.id)?.tasks ?? [];
+      return { ...column, tasks: mergeOrder(kept, arriving, taskWins).filter(alive) };
+    })
+    .filter(
+      (column) => alive(column) || column.tasks.some((task) => isNewer(task, deletion(column))),
     );
-    const arriving = incomingColumns.get(column.id)?.tasks ?? [];
-    return { ...column, tasks: mergeOrder(kept, arriving, taskWins) };
-  });
 
-  return { board, columns: columnWins.size, tasks: taskWins.size };
+  const ids = (board: KanbanBoard) =>
+    new Set(board.flatMap((c) => [c.id, ...c.tasks.map((t) => t.id)]));
+  const before = ids(local.columns);
+  const after = ids(columns);
+  const removed = [...before].filter((id) => !after.has(id) && id in deleted).length;
+  const added = [...columnWins, ...taskWins].filter((id) => after.has(id));
+  const changedDeletions = Object.keys(deleted).some((id) => deleted[id] !== local.deleted[id]);
+
+  return {
+    state: { columns, deleted },
+    columns: added.filter((id) => columnWins.has(id)).length,
+    tasks: added.filter((id) => taskWins.has(id)).length,
+    removed,
+    changed: added.length > 0 || removed > 0 || changedDeletions,
+  };
+}
+
+/** The union of both sides' deletions, keeping the later time for an item deleted on both. */
+function mergeTombstones(local: Tombstones, incoming: Tombstones): Tombstones {
+  const result: Record<string, string> = { ...local };
+  for (const [id, deletedAt] of Object.entries(incoming)) {
+    if (!(id in result) || Date.parse(deletedAt) > Date.parse(result[id])) {
+      result[id] = deletedAt;
+    }
+  }
+  return result;
 }
 
 /** The ids of incoming items that are new or newer than their local copy. */
@@ -210,8 +282,8 @@ function winners(local: readonly KanbanColumn[], incoming: readonly KanbanColumn
   );
 }
 
-function isNewer(item: { updatedAt: string }, other: { updatedAt: string } | undefined): boolean {
-  return !other || Date.parse(item.updatedAt) > Date.parse(other.updatedAt);
+function isNewer(item: { updatedAt: string }, other: { updatedAt?: string } | undefined): boolean {
+  return !other?.updatedAt || Date.parse(item.updatedAt) > Date.parse(other.updatedAt);
 }
 
 /**

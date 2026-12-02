@@ -5,8 +5,10 @@ import { MatSnackBar } from '@angular/material/snack-bar';
 import { By } from '@angular/platform-browser';
 import { of, Subject } from 'rxjs';
 
+import { AuthService } from '../../auth/auth';
 import { Kanban } from './kanban';
 import { KanbanStore } from './kanban-store';
+import { FakeKanbanCloud, provideKanbanTesting } from './testing';
 import { TaskDialogResult } from './task-dialog';
 
 describe('Kanban', () => {
@@ -17,15 +19,18 @@ describe('Kanban', () => {
   let dialogData: unknown;
   let snackBarAction: Subject<void>;
   let snackBarMessages: string[];
+  let cloud: FakeKanbanCloud;
 
   beforeEach(async () => {
     localStorage.clear();
     dialogResult = undefined;
     snackBarAction = new Subject();
     snackBarMessages = [];
+    cloud = new FakeKanbanCloud();
     await TestBed.configureTestingModule({
       imports: [Kanban],
       providers: [
+        provideKanbanTesting(cloud),
         {
           provide: MatDialog,
           useValue: {
@@ -47,6 +52,7 @@ describe('Kanban', () => {
       ],
     }).compileComponents();
 
+    await TestBed.inject(AuthService).init();
     store = TestBed.inject(KanbanStore);
     fixture = TestBed.createComponent(Kanban);
     element = fixture.nativeElement as HTMLElement;
@@ -64,6 +70,16 @@ describe('Kanban', () => {
   function taskTitles(index: number): string[] {
     return [...column(index).querySelectorAll('.task-title')].map((el) => el.textContent!.trim());
   }
+
+  it('shows the sync status', async () => {
+    const status = () => element.querySelector('.sync-status')!;
+    expect(status().getAttribute('data-status')).toBe('connecting');
+
+    cloud.emit(store.boardState());
+    await fixture.whenStable();
+    expect(status().getAttribute('data-status')).toBe('synced');
+    expect(status().textContent).toContain('Saved to your account');
+  });
 
   it('renders the three default columns', () => {
     expect(columnNames()).toEqual(['To do', 'In progress', 'Done']);
@@ -233,6 +249,7 @@ describe('Kanban', () => {
       const file = JSON.parse(await blob!.text());
       expect(file.format).toBe('angular-sandbox.kanban');
       expect(file.columns).toEqual(store.columns());
+      expect(file.deleted).toEqual(store.boardState().deleted);
     });
 
     it('imports a board from a file and undoes the import', async () => {
@@ -253,6 +270,20 @@ describe('Kanban', () => {
       snackBarAction.next();
       await fixture.whenStable();
       expect(columnNames()).toEqual(['To do', 'In progress', 'Done']);
+    });
+
+    it('imports deletions from a file', async () => {
+      const [todo] = store.columns();
+      await importText(
+        JSON.stringify({
+          format: 'angular-sandbox.kanban',
+          version: 1,
+          columns: [],
+          deleted: { [todo.id]: '2026-12-01T10:00:00.000Z' },
+        }),
+      );
+      expect(columnNames()).toEqual(['In progress', 'Done']);
+      expect(snackBarMessages).toEqual(['Imported 1 deletion from "board.json"']);
     });
 
     it('reports a file that changes nothing', async () => {
