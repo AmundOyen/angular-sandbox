@@ -1,11 +1,12 @@
 import { Routes } from '@angular/router';
+import { authGuard, signedOutGuard } from './auth/auth';
 import { Home } from './pages/home/home';
 
 /**
  * Routes with `data.navIcon` appear in the app navigator, labelled by their `title`.
  * Add a page here and it shows up in the navigator, even for users with a saved layout.
  */
-export const routes: Routes = [
+const pages: Routes = [
   { path: '', component: Home, title: 'Home', data: { navIcon: 'home' } },
   {
     path: 'accordion',
@@ -38,5 +39,16 @@ export const routes: Routes = [
     title: 'Navigator',
     data: { navIcon: 'drag_indicator' },
   },
+];
+
+/** Every page requires sign-in; the sign-in page is only for signed-out users. */
+export const routes: Routes = [
+  {
+    path: 'sign-in',
+    loadComponent: () => import('./pages/sign-in/sign-in').then((m) => m.SignIn),
+    title: 'Sign in',
+    canActivate: [signedOutGuard],
+  },
+  ...pages.map((page) => ({ ...page, canActivate: [authGuard] })),
   { path: '**', redirectTo: '' },
 ];

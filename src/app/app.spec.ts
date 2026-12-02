@@ -3,6 +3,8 @@ import { TestBed } from '@angular/core/testing';
 import { provideRouter, Router, Routes } from '@angular/router';
 
 import { App, APP_NAV_ITEMS_STORAGE_KEY } from './app';
+import { AuthService } from './auth/auth';
+import { FakeAuthBackend, provideFakeAuth } from './auth/testing';
 
 @Component({ template: '' })
 class Blank {}
@@ -14,16 +16,22 @@ const routes: Routes = [
 ];
 
 describe('App', () => {
+  let backend: FakeAuthBackend;
+  let reload: ReturnType<typeof vi.fn<() => void>>;
+
   beforeEach(async () => {
     localStorage.clear();
     document.documentElement.style.colorScheme = '';
+    backend = new FakeAuthBackend();
+    reload = vi.fn<() => void>();
     await TestBed.configureTestingModule({
       imports: [App],
-      providers: [provideRouter(routes)],
+      providers: [provideRouter(routes), provideFakeAuth(backend, reload)],
     }).compileComponents();
   });
 
   async function render() {
+    await TestBed.inject(AuthService).init();
     const fixture = TestBed.createComponent(App);
     await fixture.whenStable();
     const element = fixture.nativeElement as HTMLElement;
@@ -33,6 +41,25 @@ describe('App', () => {
       )!;
     return { fixture, element, tile };
   }
+
+  it('hides the navigator and account menu when signed out', async () => {
+    backend.user = null;
+    const { element } = await render();
+    expect(element.querySelector('dnd-navigator')).toBeNull();
+    expect(element.querySelector('.account')).toBeNull();
+  });
+
+  it('signs out from the account menu', async () => {
+    const { fixture, element } = await render();
+    element.querySelector<HTMLButtonElement>('.account')!.click();
+    await fixture.whenStable();
+    const menu = document.querySelector('.mat-mdc-menu-panel')!;
+    expect(menu.textContent).toContain('Test User');
+    expect(menu.textContent).toContain('test@example.com');
+
+    menu.querySelector<HTMLButtonElement>('.sign-out')!.click();
+    await vi.waitFor(() => expect(reload).toHaveBeenCalled());
+  });
 
   it('renders the toolbar with the title', async () => {
     const { element } = await render();

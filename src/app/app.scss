@@ -53,3 +53,27 @@
   overflow: auto;
   padding: 16px;
 }
+
+.avatar {
+  display: block;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+}
+
+.account-info {
+  display: flex;
+  flex-direction: column;
+  // A disabled menu item, used as a label; keep the text readable.
+  opacity: 1;
+
+  .account-name {
+    font: var(--mat-sys-title-small);
+    color: var(--mat-sys-on-surface);
+  }
+
+  .account-email {
+    font: var(--mat-sys-body-small);
+    color: var(--mat-sys-on-surface-variant);
+  }
+}

@@ -1,18 +1,34 @@
 import { TestBed } from '@angular/core/testing';
 
+import { AuthService } from '../../auth/auth';
+import { TEST_USER } from '../../auth/testing';
 import {
+  BoardState,
   defaultBoard,
   KanbanBoard,
   move,
   NEVER_UPDATED,
-  parseBoard,
   parseBoardFile,
+  parseBoardState,
   serializeBoard,
 } from './kanban-board';
-import { KANBAN_STORAGE_KEY, KanbanStore } from './kanban-store';
+import {
+  kanbanStorageKey,
+  KanbanStore,
+  LEGACY_KANBAN_STORAGE_KEY,
+  SAVE_DELAY_MS,
+} from './kanban-store';
+import { FakeKanbanCloud, provideKanbanTesting } from './testing';
 
 describe('KanbanStore', () => {
-  beforeEach(() => localStorage.clear());
+  let cloud: FakeKanbanCloud;
+
+  beforeEach(async () => {
+    localStorage.clear();
+    cloud = new FakeKanbanCloud();
+    TestBed.configureTestingModule({ providers: provideKanbanTesting(cloud) });
+    await TestBed.inject(AuthService).init();
+  });
 
   function create(): KanbanStore {
     return TestBed.inject(KanbanStore);
@@ -26,9 +42,13 @@ describe('KanbanStore', () => {
     return store.columns()[columnIndex].tasks.map((task) => task.title);
   }
 
-  function saved(): unknown {
-    return JSON.parse(localStorage.getItem(KANBAN_STORAGE_KEY) ?? 'null');
+  function saved(): BoardState | null {
+    return parseBoardState(
+      JSON.parse(localStorage.getItem(kanbanStorageKey(TEST_USER.uid)) ?? 'null'),
+    );
   }
+
+  const defaultState = (): BoardState => ({ columns: defaultBoard(), deleted: {} });
 
   it('starts with To do, In progress and Done', () => {
     expect(names(create())).toEqual(['To do', 'In progress', 'Done']);
@@ -36,14 +56,23 @@ describe('KanbanStore', () => {
 
   it('starts with the same column ids in every browser, so fresh boards merge cleanly', () => {
     const store = create();
-    const result = store.mergeBoard(defaultBoard());
-    expect(result.columns).toBe(0);
+    const result = store.mergeBoard(defaultState());
+    expect(result.changed).toBe(false);
     expect(names(store)).toEqual(['To do', 'In progress', 'Done']);
   });
 
-  it('restores the board from local storage', () => {
+  it("restores the user's board from local storage", () => {
+    const state: BoardState = {
+      columns: [{ id: 'a', name: 'Backlog', updatedAt: NEVER_UPDATED, tasks: [] }],
+      deleted: { gone: NEVER_UPDATED },
+    };
+    localStorage.setItem(kanbanStorageKey(TEST_USER.uid), JSON.stringify(state));
+    expect(create().boardState()).toEqual(state);
+  });
+
+  it('moves the board saved before sign-in to the first user', () => {
     localStorage.setItem(
-      KANBAN_STORAGE_KEY,
+      LEGACY_KANBAN_STORAGE_KEY,
       JSON.stringify([
         { id: 'a', name: 'Backlog', tasks: [{ id: 't', title: 'Write tests', description: '' }] },
       ]),
@@ -51,10 +80,20 @@ describe('KanbanStore', () => {
     const store = create();
     expect(names(store)).toEqual(['Backlog']);
     expect(titles(store, 0)).toEqual(['Write tests']);
+    expect(localStorage.getItem(LEGACY_KANBAN_STORAGE_KEY)).toBeNull();
+    expect(saved()?.columns.map((c) => c.name)).toEqual(['Backlog']);
+  });
+
+  it("does not use another user's board", () => {
+    localStorage.setItem(
+      kanbanStorageKey('someone-else'),
+      JSON.stringify({ columns: [], deleted: {} }),
+    );
+    expect(names(create())).toEqual(['To do', 'In progress', 'Done']);
   });
 
   it('falls back to the default board when storage is invalid', () => {
-    localStorage.setItem(KANBAN_STORAGE_KEY, JSON.stringify([{ id: 1, name: 'Bad' }]));
+    localStorage.setItem(kanbanStorageKey(TEST_USER.uid), JSON.stringify([{ id: 1, name: 'Bad' }]));
     expect(names(create())).toEqual(['To do', 'In progress', 'Done']);
   });
 
@@ -65,16 +104,17 @@ describe('KanbanStore', () => {
     store.moveColumn(3, 2);
 
     expect(names(store)).toEqual(['To do', 'In progress', 'Code review', 'Done']);
-    expect(parseBoard(saved())?.map((c) => c.name)).toEqual(names(store));
+    expect(saved()?.columns.map((c) => c.name)).toEqual(names(store));
   });
 
-  it('removes a column with its tasks and can undo it', () => {
+  it('removes a column with its tasks, records the deletions, and can undo it', () => {
     const store = create();
     const [, inProgress] = store.columns();
-    store.addTask(inProgress.id, { title: 'Task', description: '' });
+    const task = store.addTask(inProgress.id, { title: 'Task', description: '' });
 
     const undo = store.removeColumn(inProgress.id);
     expect(names(store)).toEqual(['To do', 'Done']);
+    expect(Object.keys(store.boardState().deleted).sort()).toEqual([inProgress.id, task.id].sort());
 
     expect(undo()).toBe(true);
     expect(names(store)).toEqual(['To do', 'In progress', 'Done']);
@@ -116,9 +156,20 @@ describe('KanbanStore', () => {
     store.addTask(todo.id, { title: 'C', description: '' });
 
     const undo = store.removeTask(b.id);
+    expect(store.boardState().deleted[b.id]).toBeDefined();
     expect(titles(store, 0)).toEqual(['A', 'C']);
     expect(undo()).toBe(true);
     expect(titles(store, 0)).toEqual(['A', 'B', 'C']);
+  });
+
+  it('cannot undo a task delete once its column is gone', () => {
+    const store = create();
+    const todo = store.columns()[0];
+    const task = store.addTask(todo.id, { title: 'A', description: '' });
+    const undo = store.removeTask(task.id);
+    store.removeColumn(todo.id);
+
+    expect(undo()).toBe(false);
   });
 
   describe('timestamps', () => {
@@ -173,53 +224,175 @@ describe('KanbanStore', () => {
       store.addTask(todo.id, { title: 'A', description: '' });
       expect(store.columns()[0].updatedAt).toBe(NEVER_UPDATED);
     });
+
+    it('records deletions at the time of the delete, and restamps what undo restores', () => {
+      const store = create();
+      const task = store.addTask(store.columns()[0].id, { title: 'A', description: '' });
+      vi.setSystemTime(T1);
+      const undo = store.removeTask(task.id);
+      expect(store.boardState().deleted[task.id]).toBe(at(T1));
+
+      vi.setSystemTime(new Date('2026-12-01T12:00:00Z'));
+      undo();
+      // Newer than the deletion, so it also wins on devices that already have the deletion.
+      expect(store.columns()[0].tasks[0].updatedAt).toBe('2026-12-01T12:00:00.000Z');
+    });
   });
 
-  it('merges an imported board and undoes the merge', () => {
+  it('merges an imported board and undoes the merge everywhere', () => {
     const store = create();
-    const before = store.columns();
-    const result = store.mergeBoard([
-      { id: 'x', name: 'Imported', updatedAt: NEVER_UPDATED, tasks: [] },
-    ]);
+    const result = store.mergeBoard({
+      columns: [{ id: 'x', name: 'Imported', updatedAt: NEVER_UPDATED, tasks: [] }],
+      deleted: {},
+    });
     expect(result.columns).toBe(1);
     expect(names(store)).toEqual(['Imported', 'To do', 'In progress', 'Done']);
 
     expect(result.undo()).toBe(true);
-    expect(store.columns()).toBe(before);
+    expect(names(store)).toEqual(['To do', 'In progress', 'Done']);
+    // Recorded as deleted, so the import is also undone on devices that already synced it.
+    expect(store.boardState().deleted['x']).toBeDefined();
+    expect(store.columns().every((c) => c.updatedAt !== NEVER_UPDATED)).toBe(true);
   });
 
-  it('replaces the board and undoes it while unchanged', () => {
+  it('merges deletions from an imported board', () => {
     const store = create();
-    const before = store.columns();
-    const undo = store.replaceBoard([
-      { id: 'x', name: 'Imported', updatedAt: NEVER_UPDATED, tasks: [] },
-    ]);
-    expect(names(store)).toEqual(['Imported']);
-    expect(parseBoard(saved())?.map((c) => c.name)).toEqual(['Imported']);
-
-    expect(undo()).toBe(true);
-    expect(store.columns()).toBe(before);
+    const [todo] = store.columns();
+    const result = store.mergeBoard({
+      columns: [],
+      deleted: { [todo.id]: '2026-12-01T10:00:00.000Z' },
+    });
+    expect(result.removed).toBe(1);
+    expect(names(store)).toEqual(['In progress', 'Done']);
   });
 
-  it('does not undo a replaced board after later edits', () => {
+  it('does not undo an import after later edits', () => {
     const store = create();
-    const undo = store.replaceBoard([
-      { id: 'x', name: 'Imported', updatedAt: NEVER_UPDATED, tasks: [] },
-    ]);
+    const { undo } = store.mergeBoard({
+      columns: [{ id: 'x', name: 'Imported', updatedAt: NEVER_UPDATED, tasks: [] }],
+      deleted: {},
+    });
     store.renameColumn('x', 'Edited');
 
     expect(undo()).toBe(false);
-    expect(names(store)).toEqual(['Edited']);
+    expect(names(store)[0]).toBe('Edited');
   });
 
-  it('cannot undo a task delete once its column is gone', () => {
-    const store = create();
-    const todo = store.columns()[0];
-    const task = store.addTask(todo.id, { title: 'A', description: '' });
-    const undo = store.removeTask(task.id);
-    store.removeColumn(todo.id);
+  describe('cloud sync', () => {
+    beforeEach(() => vi.useFakeTimers());
+    afterEach(() => vi.useRealTimers());
 
-    expect(undo()).toBe(false);
+    const settle = () => vi.advanceTimersByTimeAsync(SAVE_DELAY_MS);
+
+    it('is connecting until the cloud answers', async () => {
+      const store = create();
+      await settle();
+      expect(store.syncStatus()).toBe('connecting');
+    });
+
+    it('uploads the board when the cloud has none yet', async () => {
+      cloud.remote = null;
+      const store = create();
+      await settle();
+      expect(cloud.saves.length).toBe(1);
+      expect(cloud.saves[0]).toEqual(store.boardState());
+      expect(store.syncStatus()).toBe('synced');
+    });
+
+    it('takes the board from the cloud without saving it back when nothing is newer here', async () => {
+      const [todo, ...rest] = defaultBoard();
+      cloud.remote = {
+        columns: [
+          {
+            ...todo,
+            tasks: [
+              { id: 't', title: 'From the cloud', description: '', updatedAt: NEVER_UPDATED },
+            ],
+          },
+          ...rest,
+        ],
+        deleted: {},
+      };
+      const store = create();
+      await settle();
+      expect(titles(store, 0)).toEqual(['From the cloud']);
+      expect(cloud.saves).toEqual([]);
+      expect(store.syncStatus()).toBe('synced');
+    });
+
+    it('saves quick edits together after a short delay', async () => {
+      cloud.remote = defaultState();
+      const store = create();
+      await settle();
+
+      store.addColumn('A');
+      store.addColumn('B');
+      expect(store.syncStatus()).toBe('saving');
+      expect(cloud.saves).toEqual([]);
+
+      await settle();
+      expect(cloud.saves.length).toBe(1);
+      expect(cloud.saves[0].columns.map((c) => c.name)).toContain('B');
+      expect(store.syncStatus()).toBe('synced');
+    });
+
+    it('applies changes and deletions from another device', async () => {
+      cloud.remote = defaultState();
+      const store = create();
+      await settle();
+      const [todo] = store.columns();
+
+      cloud.emit({
+        columns: store.columns().slice(1),
+        deleted: { [todo.id]: '2026-12-01T10:00:00.000Z' },
+      });
+      await settle();
+      expect(names(store)).toEqual(['In progress', 'Done']);
+      expect(cloud.saves).toEqual([]);
+    });
+
+    it('saves back local changes the other device does not have', async () => {
+      cloud.remote = defaultState();
+      const store = create();
+      await settle();
+      store.addColumn('Local');
+      // Another device saves before this one does.
+      cloud.emit({ columns: [...defaultBoard()], deleted: { other: NEVER_UPDATED } });
+      await settle();
+
+      const last = cloud.saves.at(-1)!;
+      expect(last.columns.map((c) => c.name)).toContain('Local');
+      expect(last.deleted).toEqual({ other: NEVER_UPDATED });
+    });
+
+    it('reports errors, keeps working locally, and retries on the next change', async () => {
+      vi.spyOn(console, 'error').mockImplementation(() => {});
+      cloud.remote = defaultState();
+      cloud.saveError = new Error('permission-denied');
+      const store = create();
+      await settle();
+
+      store.addColumn('A');
+      await settle();
+      expect(store.syncStatus()).toBe('error');
+      expect(names(store)).toContain('A');
+
+      cloud.saveError = null;
+      store.addColumn('B');
+      await settle();
+      expect(store.syncStatus()).toBe('synced');
+      expect(cloud.saves.at(-1)!.columns.map((c) => c.name)).toEqual(
+        expect.arrayContaining(['A', 'B']),
+      );
+    });
+
+    it('reports a failed connection', async () => {
+      vi.spyOn(console, 'error').mockImplementation(() => {});
+      const store = create();
+      await settle();
+      cloud.fail(new Error('offline'));
+      expect(store.syncStatus()).toBe('error');
+    });
   });
 });
 
@@ -244,14 +417,15 @@ describe('board files', () => {
   ];
 
   it('round-trips a board through an exported file', () => {
-    const text = serializeBoard(board, new Date('2026-12-02T10:00:00Z'));
+    const state = { columns: board, deleted: { gone: updatedAt } };
+    const text = serializeBoard(state, new Date('2026-12-02T10:00:00Z'));
     expect(JSON.parse(text)).toEqual({
       format: 'angular-sandbox.kanban',
       version: 1,
       exportedAt: '2026-12-02T10:00:00.000Z',
-      columns: board,
+      ...state,
     });
-    expect(parseBoardFile(text)).toEqual(board);
+    expect(parseBoardFile(text)).toEqual(state);
   });
 
   it('keeps ids, and defaults missing timestamps to the oldest possible', () => {
@@ -259,7 +433,7 @@ describe('board files', () => {
     const legacy = [
       { id: 'a', name: 'To do', tasks: [{ id: 't', title: 'Task', description: 'Details' }] },
     ];
-    const imported = parseBoardFile(JSON.stringify(legacy))!;
+    const imported = parseBoardFile(JSON.stringify(legacy))!.columns;
     expect(imported[0].id).toBe('a');
     expect(imported[0].updatedAt).toBe(NEVER_UPDATED);
     expect(imported[0].tasks[0]).toEqual({
@@ -271,7 +445,7 @@ describe('board files', () => {
   });
 
   it('accepts a bare array of columns', () => {
-    expect(parseBoardFile(JSON.stringify(board))).toEqual(board);
+    expect(parseBoardFile(JSON.stringify(board))).toEqual({ columns: board, deleted: {} });
   });
 
   it.each([

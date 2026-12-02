@@ -11,6 +11,31 @@
   >
     <mat-icon>{{ dark ? 'light_mode' : 'dark_mode' }}</mat-icon>
   </button>
+  @if (auth.user(); as user) {
+    <button
+      mat-icon-button
+      class="account"
+      [matMenuTriggerFor]="accountMenu"
+      [attr.aria-label]="'Account: ' + (user.displayName ?? user.email ?? 'signed in')"
+      [matTooltip]="user.displayName ?? user.email ?? 'Account'"
+    >
+      @if (user.photoURL) {
+        <img class="avatar" [src]="user.photoURL" alt="" referrerpolicy="no-referrer" />
+      } @else {
+        <mat-icon>account_circle</mat-icon>
+      }
+    </button>
+    <mat-menu #accountMenu="matMenu" xPosition="before">
+      <div class="account-info" mat-menu-item disabled>
+        <span class="account-name">{{ user.displayName }}</span>
+        <span class="account-email">{{ user.email }}</span>
+      </div>
+      <button mat-menu-item class="sign-out" (click)="auth.signOut()">
+        <mat-icon>logout</mat-icon>
+        Sign out
+      </button>
+    </mat-menu>
+  }
   <a
     mat-icon-button
     href="https://github.com/AmundOyen/angular-sandbox"
@@ -23,14 +48,16 @@
 </mat-toolbar>
 
 <div class="shell">
-  <dnd-navigator
-    class="app-nav"
-    aria-label="Main"
-    [(items)]="navItems"
-    [(expanded)]="navExpanded"
-    [activeId]="activeId()"
-    (itemSelect)="navigate($event)"
-  />
+  @if (auth.signedIn()) {
+    <dnd-navigator
+      class="app-nav"
+      aria-label="Main"
+      [(items)]="navItems"
+      [(expanded)]="navExpanded"
+      [activeId]="activeId()"
+      (itemSelect)="navigate($event)"
+    />
+  }
 
   <main class="content">
     <router-outlet />

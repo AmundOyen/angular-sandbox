@@ -1,19 +1,21 @@
 # angular-sandbox
 
-A sandbox for trying out Angular 22 and Angular Material (Material 3), deployed to GitHub Pages.
+A sandbox for trying out Angular 22 and Angular Material (Material 3), with Google sign-in and Firestore, deployed to Firebase Hosting.
 
-**Live site:** https://amundoyen.github.io/angular-sandbox/
+**Live site:** https://angular-sandbox-de45f.web.app/
+
+Every page requires signing in with a Google account.
 
 ## Pages
 
-| Route             | What it shows                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
-| ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `/`               | Home.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
-| `/accordion`      | A `mat-accordion` with three panels of mock data. Drag a panel by its handle to reorder it; the order is saved in `localStorage`.                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
-| `/image-mask`     | Upload an image and drag a rectangle to mark the visible area. Preview it as a **crop** (the area scaled to fill its container) or **clip in place** (`clip-path: inset(...)`), with aspect-ratio presets and copyable CSS. The image is kept in memory for the session only.                                                                                                                                                                                                                                                                                                     |
-| `/kanban`         | A kanban board that starts with **To do**, **In progress** and **Done**. Add, rename (click the name) and delete columns, and drag them by their handle to reorder. Add tasks with a title and description, click one to edit it or move it to another column, and drag tasks within and between columns. Deletes can be undone from the snackbar. The board is saved in `localStorage`, and can be exported to a JSON file. Importing a file merges it into the board: columns and tasks are matched by id, and the one with the newer `updatedAt` wins, including its position. |
-| `/material-icons` | All Material Symbols as a searchable grid, filterable by category. Shows the picker both standalone and as an overlay below a form field, each with a single/multiple switch.                                                                                                                                                                                                                                                                                                                                                                                                     |
-| `/navigator`      | A drag-and-drop navigation rail (migrated from [dnd-nav](https://github.com/AmundOyen/dnd-nav)). Reorder items, drop one item on another to group them, drag between groups, rename groups with double-click or F2, and toggle between rail and drawer. The tree is saved in `localStorage`.                                                                                                                                                                                                                                                                                      |
+| Route             | What it shows                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `/`               | Home.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| `/accordion`      | A `mat-accordion` with three panels of mock data. Drag a panel by its handle to reorder it; the order is saved in `localStorage`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| `/image-mask`     | Upload an image and drag a rectangle to mark the visible area. Preview it as a **crop** (the area scaled to fill its container) or **clip in place** (`clip-path: inset(...)`), with aspect-ratio presets and copyable CSS. The image is kept in memory for the session only.                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| `/kanban`         | A kanban board that starts with **To do**, **In progress** and **Done**. Add, rename (click the name) and delete columns, and drag them by their handle to reorder. Add tasks with a title and description, click one to edit it or move it to another column, and drag tasks within and between columns. Deletes can be undone from the snackbar. The board is saved to your account in Firestore and syncs live across tabs and devices, with `localStorage` as a cache. It can also be exported to a JSON file. Importing a file, like syncing, merges it into the board: columns and tasks are matched by id, the one with the newer `updatedAt` wins (including its position), and deletions are recorded so they carry over. |
+| `/material-icons` | All Material Symbols as a searchable grid, filterable by category. Shows the picker both standalone and as an overlay below a form field, each with a single/multiple switch.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| `/navigator`      | A drag-and-drop navigation rail (migrated from [dnd-nav](https://github.com/AmundOyen/dnd-nav)). Reorder items, drop one item on another to group them, drag between groups, rename groups with double-click or F2, and toggle between rail and drawer. The tree is saved in `localStorage`.                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 
 Feature pages are lazy-loaded from `src/app/pages/`.
 
@@ -91,6 +93,7 @@ Keyboard support:
 - Angular 22: standalone components, signals, zoneless change detection
 - Angular Material and CDK 22 with a Material 3 theme (`src/styles.scss`) and Material Symbols icons
 - Light and dark mode: the toolbar switch overrides the system setting and is remembered in `localStorage` (`src/app/color-scheme.ts`)
+- Firebase (the plain `firebase` SDK): Google sign-in with Firebase Auth, and Firestore for the kanban board. Both are loaded in their own chunks, outside the initial bundle.
 - Vitest with jsdom for unit tests
 - Prettier for formatting
 
@@ -113,20 +116,30 @@ Then open http://localhost:4200/.
 | `npm start`                | Dev server with live reload.                                       |
 | `npm test`                 | Unit tests in watch mode. Add `-- --watch=false` for a single run. |
 | `npm run build`            | Production build to `dist/angular-sandbox/browser`.                |
-| `npm run build:pages`      | Production build with the `/angular-sandbox/` base href for Pages. |
 | `npm run generate:icons`   | Regenerate the Material icon index from the icon packages.         |
 | `npx prettier --check src` | Check formatting.                                                  |
 
+## Firebase
+
+The app uses the Firebase project `angular-sandbox-de45f`. Its web config is in `src/app/firebase/firebase-app.ts`. Those values identify the project and are not secrets; access to data is controlled by the security rules.
+
+- **Sign-in** (`src/app/auth/`): every page except `/sign-in` is behind `authGuard`. Users sign in with Google in a popup. Signing out reloads the app, so nothing of one user's data stays in memory for the next. In the Firebase console, **Authentication → Sign-in method → Google** must be enabled, and every domain the app runs on must be listed under **Authentication → Settings → Authorized domains** (`localhost` and the project's `web.app` and `firebaseapp.com` domains are there by default).
+- **Kanban board** (`src/app/pages/kanban/`): each user's board is one Firestore document, `users/{uid}/boards/kanban`, with the columns and the deletions. The store merges the document into the board when it changes, and saves the board shortly after each local change.
+- **Security rules** (`firestore.rules`): users can read and write only their own board. The deploy workflow does not deploy the rules. After changing them, deploy them with the Firebase CLI:
+
+  ```bash
+  npx firebase-tools deploy --only firestore:rules
+  ```
+
+  or paste the file into **Firestore Database → Rules** in the console.
+
 ## Deployment
 
-Every push to `main` runs `.github/workflows/deploy-pages.yml`, which:
+Every push to `main` runs `.github/workflows/deploy-firebase.yml`, which:
 
 1. installs dependencies with the Node version from `.nvmrc`,
 2. runs the unit tests,
-3. builds with `npm run build:pages`,
-4. copies `index.html` to `404.html` so deep links such as `/accordion` work on reload,
-5. publishes the build with `actions/deploy-pages`.
+3. builds with `npm run build`,
+4. deploys `dist/angular-sandbox/browser` to the live channel of Firebase Hosting (configured in `firebase.json`, which also rewrites every path to `index.html` so deep links work).
 
-The workflow can also be started by hand from the Actions tab. In the repository settings, **Pages → Source** must be set to **GitHub Actions**, and the `github-pages` environment must allow deployments from `main`.
-
-If a deploy times out or is cancelled on GitHub's side, re-running it for the same commit fails with "Deployment cancelled", because Pages uses the commit SHA as the deployment ID. Push a new commit to `main` to deploy again.
+The workflow can also be started by hand from the Actions tab. It needs a repository secret named `FIREBASE_SERVICE_ACCOUNT_ANGULAR_SANDBOX_DE45F` that holds a service account key with permission to deploy to Hosting. `firebase init hosting:github` creates the account and the secret for you.

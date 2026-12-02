@@ -7,6 +7,7 @@ import {
 import { MatIconRegistry } from '@angular/material/icon';
 import { provideRouter } from '@angular/router';
 import { routes } from './app.routes';
+import { AuthService } from './auth/auth';
 
 export const appConfig: ApplicationConfig = {
   providers: [
@@ -16,5 +17,7 @@ export const appConfig: ApplicationConfig = {
     provideAppInitializer(() => {
       inject(MatIconRegistry).setDefaultFontSetClass('material-symbols-outlined');
     }),
+    // Know who is signed in before the first navigation, so the route guards can decide.
+    provideAppInitializer(() => inject(AuthService).init()),
   ],
 };
