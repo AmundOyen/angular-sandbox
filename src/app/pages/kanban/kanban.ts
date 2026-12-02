@@ -74,7 +74,10 @@ export class Kanban {
     setTimeout(() => URL.revokeObjectURL(url));
   }
 
-  /** Replaces the board with the one in the chosen file. The import can be undone. */
+  /**
+   * Merges the board in the chosen file into this one: new columns and tasks are added, and
+   * where both have a copy, the most recently updated wins. The import can be undone.
+   */
   protected async importBoard(input: HTMLInputElement): Promise<void> {
     const file = input.files?.[0];
     // Clear the input so choosing the same file again still fires `change`.
@@ -90,11 +93,15 @@ export class Kanban {
       return;
     }
     this.renamingId.set(null);
-    const count = board.length;
-    this.offerUndo(
-      `Imported "${file.name}" (${count} ${count === 1 ? 'column' : 'columns'})`,
-      this.store.replaceBoard(board),
-    );
+    const { columns, tasks, undo } = this.store.mergeBoard(board);
+    if (columns + tasks === 0) {
+      this.snackBar.open(`The board already has everything in "${file.name}".`, 'Dismiss', {
+        duration: 6000,
+      });
+      return;
+    }
+    const counts = [plural(columns, 'column'), plural(tasks, 'task')].filter(Boolean).join(' and ');
+    this.offerUndo(`Imported ${counts} from "${file.name}"`, undo);
   }
 
   protected addColumn(): void {
@@ -180,4 +187,9 @@ export class Kanban {
 
 function taskListId(column: KanbanColumn): string {
   return `kanban-tasks-${column.id}`;
+}
+
+/** `3 tasks`, `1 task`, or an empty string for zero. */
+function plural(count: number, noun: string): string {
+  return count === 0 ? '' : `${count} ${noun}${count === 1 ? '' : 's'}`;
 }

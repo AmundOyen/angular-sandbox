@@ -245,13 +245,20 @@ describe('Kanban', () => {
           ],
         }),
       );
-      expect(columnNames()).toEqual(['Ideas']);
+      // Merged in front of the default columns, as it has no predecessor in the file.
+      expect(columnNames()).toEqual(['Ideas', 'To do', 'In progress', 'Done']);
       expect(taskTitles(0)).toEqual(['Idea']);
-      expect(snackBarMessages).toEqual(['Imported "board.json" (1 column)']);
+      expect(snackBarMessages).toEqual(['Imported 1 column and 1 task from "board.json"']);
 
       snackBarAction.next();
       await fixture.whenStable();
       expect(columnNames()).toEqual(['To do', 'In progress', 'Done']);
+    });
+
+    it('reports a file that changes nothing', async () => {
+      const text = JSON.stringify(store.columns());
+      await importText(text);
+      expect(snackBarMessages).toEqual(['The board already has everything in "board.json".']);
     });
 
     it('keeps the board and reports an invalid file', async () => {

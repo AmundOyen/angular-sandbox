@@ -4,7 +4,9 @@
     <p class="hint">
       Drag a column by its handle to reorder it, and drag tasks within and between columns. Click a
       column name to rename it, and a task to edit it. The board is remembered in this browser, and
-      you can export it to a JSON file and import it again here or in another browser.
+      you can export it to a JSON file and import it here or in another browser. Importing merges
+      the file into the board: where both have the same column or task, the most recently updated
+      one wins.
     </p>
   </div>
   <div class="header-actions">
@@ -18,7 +20,7 @@
     <button
       matButton
       class="import-board"
-      matTooltip="Replace this board with one from a JSON file"
+      matTooltip="Merge a board from a JSON file into this one"
       (click)="fileInput.click()"
     >
       <mat-icon>upload</mat-icon>
