@@ -1,6 +1,6 @@
 import { TestBed } from '@angular/core/testing';
 
-import { move, parseBoard } from './kanban-board';
+import { move, parseBoard, parseBoardFile, serializeBoard } from './kanban-board';
 import { KANBAN_STORAGE_KEY, KanbanStore } from './kanban-store';
 
 describe('KanbanStore', () => {
@@ -106,6 +106,26 @@ describe('KanbanStore', () => {
     expect(titles(store, 0)).toEqual(['A', 'B', 'C']);
   });
 
+  it('replaces the board and undoes it while unchanged', () => {
+    const store = create();
+    const before = store.columns();
+    const undo = store.replaceBoard([{ id: 'x', name: 'Imported', tasks: [] }]);
+    expect(names(store)).toEqual(['Imported']);
+    expect(parseBoard(saved())?.map((c) => c.name)).toEqual(['Imported']);
+
+    expect(undo()).toBe(true);
+    expect(store.columns()).toBe(before);
+  });
+
+  it('does not undo a replaced board after later edits', () => {
+    const store = create();
+    const undo = store.replaceBoard([{ id: 'x', name: 'Imported', tasks: [] }]);
+    store.renameColumn('x', 'Edited');
+
+    expect(undo()).toBe(false);
+    expect(names(store)).toEqual(['Edited']);
+  });
+
   it('cannot undo a task delete once its column is gone', () => {
     const store = create();
     const todo = store.columns()[0];
@@ -122,5 +142,59 @@ describe('move', () => {
     expect(move(['a', 'b', 'c'], 0, 2)).toEqual(['b', 'c', 'a']);
     expect(move(['a', 'b', 'c'], 2, -5)).toEqual(['c', 'a', 'b']);
     expect(move(['a', 'b'], 5, 0)).toEqual(['a', 'b']);
+  });
+});
+
+describe('board files', () => {
+  const board = [
+    {
+      id: 'a',
+      name: 'To do',
+      tasks: [{ id: 't', title: 'Task', description: 'Details' }],
+    },
+    { id: 'b', name: 'Done', tasks: [] },
+  ];
+
+  function withoutIds(value: ReturnType<typeof parseBoardFile>) {
+    return value?.map(({ name, tasks }) => ({
+      name,
+      tasks: tasks.map(({ title, description }) => ({ title, description })),
+    }));
+  }
+
+  it('round-trips a board through an exported file', () => {
+    const text = serializeBoard(board, new Date('2026-12-02T10:00:00Z'));
+    expect(JSON.parse(text)).toEqual({
+      format: 'angular-sandbox.kanban',
+      version: 1,
+      exportedAt: '2026-12-02T10:00:00.000Z',
+      columns: board,
+    });
+    expect(withoutIds(parseBoardFile(text))).toEqual(withoutIds(board));
+  });
+
+  it('gives imported columns and tasks new, unique ids', () => {
+    const duplicated = [board[0], board[0]];
+    const imported = parseBoardFile(JSON.stringify(duplicated))!;
+    const ids = imported.flatMap((c) => [c.id, ...c.tasks.map((t) => t.id)]);
+    expect(new Set(ids).size).toBe(4);
+    expect(ids).not.toContain('a');
+  });
+
+  it('accepts a bare array of columns', () => {
+    expect(withoutIds(parseBoardFile(JSON.stringify(board)))).toEqual(withoutIds(board));
+  });
+
+  it.each([
+    ['invalid JSON', '{'],
+    ['another format', JSON.stringify({ format: 'other', version: 1, columns: board })],
+    [
+      'a newer version',
+      JSON.stringify({ format: 'angular-sandbox.kanban', version: 2, columns: board }),
+    ],
+    ['malformed columns', JSON.stringify([{ id: 'a', name: 'No tasks' }])],
+    ['null', 'null'],
+  ])('rejects %s', (_, text) => {
+    expect(parseBoardFile(text)).toBeNull();
   });
 });

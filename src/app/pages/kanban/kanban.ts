@@ -4,6 +4,7 @@ import {
   Component,
   computed,
   Directive,
+  DOCUMENT,
   ElementRef,
   inject,
   signal,
@@ -14,7 +15,7 @@ import { MatIconModule } from '@angular/material/icon';
 import { MatSnackBar } from '@angular/material/snack-bar';
 import { MatTooltipModule } from '@angular/material/tooltip';
 
-import { KanbanColumn, KanbanTask } from './kanban-board';
+import { KanbanColumn, KanbanTask, parseBoardFile, serializeBoard } from './kanban-board';
 import { KanbanStore, Undo } from './kanban-store';
 import { TaskDialog, TaskDialogData, TaskDialogResult } from './task-dialog';
 
@@ -48,6 +49,7 @@ export class Kanban {
   protected readonly store = inject(KanbanStore);
   private readonly dialog = inject(MatDialog);
   private readonly snackBar = inject(MatSnackBar);
+  private readonly document = inject(DOCUMENT);
 
   /** The column whose name is being edited inline. */
   protected readonly renamingId = signal<string | null>(null);
@@ -59,6 +61,41 @@ export class Kanban {
   protected readonly dragStartDelay = { touch: 250, mouse: 0 };
 
   protected readonly taskListId = taskListId;
+
+  /** Downloads the board as a JSON file named after today's date. */
+  protected exportBoard(): void {
+    const blob = new Blob([serializeBoard(this.store.columns())], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const link = this.document.createElement('a');
+    link.href = url;
+    link.download = `kanban-board-${new Date().toISOString().slice(0, 10)}.json`;
+    link.click();
+    // Revoke after the click has started the download.
+    setTimeout(() => URL.revokeObjectURL(url));
+  }
+
+  /** Replaces the board with the one in the chosen file. The import can be undone. */
+  protected async importBoard(input: HTMLInputElement): Promise<void> {
+    const file = input.files?.[0];
+    // Clear the input so choosing the same file again still fires `change`.
+    input.value = '';
+    if (!file) {
+      return;
+    }
+    const board = parseBoardFile(await file.text());
+    if (!board) {
+      this.snackBar.open(`"${file.name}" is not a kanban board file.`, 'Dismiss', {
+        duration: 6000,
+      });
+      return;
+    }
+    this.renamingId.set(null);
+    const count = board.length;
+    this.offerUndo(
+      `Imported "${file.name}" (${count} ${count === 1 ? 'column' : 'columns'})`,
+      this.store.replaceBoard(board),
+    );
+  }
 
   protected addColumn(): void {
     const column = this.store.addColumn('New column');

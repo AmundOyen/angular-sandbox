@@ -59,6 +59,21 @@ export class KanbanStore {
     };
   }
 
+  /** Replaces the whole board, e.g. with an imported one. Undo restores the previous board. */
+  replaceBoard(board: KanbanBoard): Undo {
+    const previous = this.board();
+    this.update(() => board);
+    const replaced = this.board();
+    return () => {
+      // Only undo while the board is unchanged, so later edits are never lost silently.
+      if (this.board() !== replaced) {
+        return false;
+      }
+      this.update(() => previous);
+      return true;
+    };
+  }
+
   addTask(columnId: string, content: TaskContent): KanbanTask {
     const task: KanbanTask = { id: createId(), ...content };
     this.updateColumn(columnId, (tasks) => [...tasks, task]);

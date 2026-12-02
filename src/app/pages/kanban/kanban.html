@@ -1,15 +1,43 @@
 <header class="page-header">
-  <div>
+  <div class="intro">
     <h1>Kanban</h1>
     <p class="hint">
       Drag a column by its handle to reorder it, and drag tasks within and between columns. Click a
-      column name to rename it, and a task to edit it. The board is remembered in this browser.
+      column name to rename it, and a task to edit it. The board is remembered in this browser, and
+      you can export it to a JSON file and import it again here or in another browser.
     </p>
   </div>
-  <button matButton="tonal" class="add-column" (click)="addColumn()">
-    <mat-icon>add</mat-icon>
-    Add column
-  </button>
+  <div class="header-actions">
+    <input
+      #fileInput
+      type="file"
+      accept=".json,application/json"
+      hidden
+      (change)="importBoard(fileInput)"
+    />
+    <button
+      matButton
+      class="import-board"
+      matTooltip="Replace this board with one from a JSON file"
+      (click)="fileInput.click()"
+    >
+      <mat-icon>upload</mat-icon>
+      Import
+    </button>
+    <button
+      matButton
+      class="export-board"
+      matTooltip="Download this board as a JSON file"
+      (click)="exportBoard()"
+    >
+      <mat-icon>download</mat-icon>
+      Export
+    </button>
+    <button matButton="tonal" class="add-column" (click)="addColumn()">
+      <mat-icon>add</mat-icon>
+      Add column
+    </button>
+  </div>
 </header>
 
 <div

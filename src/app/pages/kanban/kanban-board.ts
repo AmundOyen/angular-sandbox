@@ -75,3 +75,58 @@ export function insert<T>(items: readonly T[], item: T, index: number): T[] {
 function clamp(value: number, min: number, max: number): number {
   return Math.min(Math.max(value, min), max);
 }
+
+/** Identifies an exported board file. */
+export const BOARD_FILE_FORMAT = 'angular-sandbox.kanban';
+export const BOARD_FILE_VERSION = 1;
+
+export interface BoardFile {
+  readonly format: typeof BOARD_FILE_FORMAT;
+  readonly version: number;
+  readonly exportedAt: string;
+  readonly columns: KanbanBoard;
+}
+
+/** Serializes the board as the JSON of an exported board file. */
+export function serializeBoard(board: KanbanBoard, exportedAt = new Date()): string {
+  const file: BoardFile = {
+    format: BOARD_FILE_FORMAT,
+    version: BOARD_FILE_VERSION,
+    exportedAt: exportedAt.toISOString(),
+    columns: board,
+  };
+  return JSON.stringify(file, null, 2);
+}
+
+/**
+ * Reads the board from the text of an exported board file, or from a bare array of columns
+ * (the format saved in `localStorage`). Returns `null` if the text is not a valid board.
+ *
+ * Columns and tasks get new ids, so a hand-edited file with repeated ids still works.
+ */
+export function parseBoardFile(text: string): KanbanBoard | null {
+  let value: unknown;
+  try {
+    value = JSON.parse(text);
+  } catch {
+    return null;
+  }
+  if (!Array.isArray(value)) {
+    const file = value as Partial<BoardFile> | null;
+    if (
+      file?.format !== BOARD_FILE_FORMAT ||
+      typeof file.version !== 'number' ||
+      file.version > BOARD_FILE_VERSION
+    ) {
+      return null;
+    }
+    value = file.columns;
+  }
+  return (
+    parseBoard(value)?.map((column) => ({
+      ...column,
+      id: createId(),
+      tasks: column.tasks.map((task) => ({ ...task, id: createId() })),
+    })) ?? null
+  );
+}
