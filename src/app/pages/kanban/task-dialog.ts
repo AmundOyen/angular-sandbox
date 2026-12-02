@@ -5,7 +5,7 @@ import { MAT_DIALOG_DATA, MatDialogModule, MatDialogRef } from '@angular/materia
 import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatInputModule } from '@angular/material/input';
 
-import { KanbanColumn, TaskContent } from './kanban-board';
+import { KanbanColumn, NEVER_UPDATED, TaskContent } from './kanban-board';
 
 export interface TaskDialogData {
   /** The column the task is (or will be) in. */
@@ -13,7 +13,7 @@ export interface TaskDialogData {
   /** All columns, offered as move targets when editing a task. */
   readonly columns: readonly KanbanColumn[];
   /** The task to edit, or `null` to add a new one. */
-  readonly task: TaskContent | null;
+  readonly task: (TaskContent & { readonly updatedAt?: string }) | null;
 }
 
 export interface TaskDialogResult extends TaskContent {
@@ -69,6 +69,11 @@ export interface TaskDialogResult extends TaskContent {
             }
           </mat-form-field>
         }
+        @if (lastUpdated; as updated) {
+          <p class="updated">
+            Last updated <time [attr.datetime]="updated.iso">{{ updated.label }}</time>
+          </p>
+        }
       </mat-dialog-content>
       <mat-dialog-actions align="end">
         <button matButton type="button" mat-dialog-close>Cancel</button>
@@ -86,10 +91,22 @@ export interface TaskDialogResult extends TaskContent {
     mat-form-field {
       width: 100%;
     }
+
+    .updated {
+      margin: 0;
+      color: var(--mat-sys-on-surface-variant);
+      font: var(--mat-sys-body-small);
+    }
   `,
 })
 export class TaskDialog {
   protected readonly data = inject<TaskDialogData>(MAT_DIALOG_DATA);
+
+  /**
+   * When an edited task was last updated, in the browser's locale. Formatted with `Intl` rather
+   * than `DatePipe`, which pulls more of `@angular/common` into the initial bundle.
+   */
+  protected readonly lastUpdated = formatUpdatedAt(this.data.task?.updatedAt);
   private readonly dialogRef = inject<MatDialogRef<TaskDialog, TaskDialogResult>>(MatDialogRef);
 
   /** @internal Exposed for tests. */
@@ -110,4 +127,15 @@ export class TaskDialog {
     const { title, description, columnId } = this.form.getRawValue();
     this.dialogRef.close({ title: title.trim(), description: description.trim(), columnId });
   }
+}
+
+function formatUpdatedAt(iso: string | undefined): { iso: string; label: string } | null {
+  if (!iso || iso === NEVER_UPDATED) {
+    return null;
+  }
+  const label = new Intl.DateTimeFormat(undefined, {
+    dateStyle: 'medium',
+    timeStyle: 'short',
+  }).format(new Date(iso));
+  return { iso, label };
 }

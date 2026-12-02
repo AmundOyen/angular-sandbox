@@ -1,12 +1,12 @@
 import { TestBed } from '@angular/core/testing';
 import { MAT_DIALOG_DATA, MatDialogRef } from '@angular/material/dialog';
 
-import { KanbanColumn } from './kanban-board';
+import { KanbanColumn, NEVER_UPDATED } from './kanban-board';
 import { TaskDialog, TaskDialogData } from './task-dialog';
 
 const columns: KanbanColumn[] = [
-  { id: 'todo', name: 'To do', tasks: [] },
-  { id: 'done', name: 'Done', tasks: [] },
+  { id: 'todo', name: 'To do', updatedAt: NEVER_UPDATED, tasks: [] },
+  { id: 'done', name: 'Done', updatedAt: NEVER_UPDATED, tasks: [] },
 ];
 
 describe('TaskDialog', () => {
@@ -42,6 +42,28 @@ describe('TaskDialog', () => {
       task: { title: 'Task', description: '' },
     });
     expect(element.querySelector('select')).toBeNull();
+  });
+
+  it('shows when an edited task was last updated', async () => {
+    const { element } = await render({
+      column: columns[0],
+      columns,
+      task: { title: 'Task', description: '', updatedAt: '2026-12-01T10:00:00.000Z' },
+    });
+    const updated = element.querySelector('.updated');
+    expect(updated?.textContent).toContain('Last updated');
+    expect(updated?.querySelector('time')?.getAttribute('datetime')).toBe(
+      '2026-12-01T10:00:00.000Z',
+    );
+  });
+
+  it('hides the last updated time of a task saved before timestamps existed', async () => {
+    const { element } = await render({
+      column: columns[0],
+      columns,
+      task: { title: 'Task', description: '', updatedAt: NEVER_UPDATED },
+    });
+    expect(element.querySelector('.updated')).toBeNull();
   });
 
   it('closes with the trimmed content and the chosen column', async () => {

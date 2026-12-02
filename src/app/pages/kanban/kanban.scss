@@ -6,10 +6,16 @@
 
 .page-header {
   display: flex;
+  // On narrow screens the actions wrap below the description.
+  flex-wrap: wrap;
   align-items: flex-start;
   justify-content: space-between;
-  gap: 16px;
+  gap: 8px 16px;
   margin-bottom: 16px;
+
+  .intro {
+    flex: 1 1 320px;
+  }
 }
 
 h1 {
@@ -22,8 +28,10 @@ h1 {
   max-width: 720px;
 }
 
-.add-column {
-  flex: none;
+.header-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
 }
 
 // The board scrolls sideways on its own when the columns don't fit.

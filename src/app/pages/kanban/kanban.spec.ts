@@ -16,11 +16,13 @@ describe('Kanban', () => {
   let dialogResult: TaskDialogResult | undefined;
   let dialogData: unknown;
   let snackBarAction: Subject<void>;
+  let snackBarMessages: string[];
 
   beforeEach(async () => {
     localStorage.clear();
     dialogResult = undefined;
     snackBarAction = new Subject();
+    snackBarMessages = [];
     await TestBed.configureTestingModule({
       imports: [Kanban],
       providers: [
@@ -35,7 +37,12 @@ describe('Kanban', () => {
         },
         {
           provide: MatSnackBar,
-          useValue: { open: () => ({ onAction: () => snackBarAction }) },
+          useValue: {
+            open: (message: string) => {
+              snackBarMessages.push(message);
+              return { onAction: () => snackBarAction };
+            },
+          },
         },
       ],
     }).compileComponents();
@@ -181,5 +188,83 @@ describe('Kanban', () => {
 
     expect(taskTitles(0)).toEqual([]);
     expect(taskTitles(1)).toEqual(['Task']);
+  });
+
+  describe('import and export', () => {
+    afterEach(() => vi.restoreAllMocks());
+
+    async function importText(text: string, name = 'board.json'): Promise<void> {
+      const input = element.querySelector<HTMLInputElement>('input[type=file]')!;
+      Object.defineProperty(input, 'files', {
+        configurable: true,
+        value: [new File([text], name, { type: 'application/json' })],
+      });
+      input.dispatchEvent(new Event('change'));
+      await vi.waitFor(() => expect(snackBarMessages.length).toBeGreaterThan(0));
+      await fixture.whenStable();
+    }
+
+    it('opens the file picker from the Import button', () => {
+      const input = element.querySelector<HTMLInputElement>('input[type=file]')!;
+      const click = vi.spyOn(input, 'click').mockImplementation(() => {});
+      element.querySelector<HTMLButtonElement>('.import-board')!.click();
+      expect(click).toHaveBeenCalled();
+    });
+
+    it('downloads the board as a JSON file', async () => {
+      store.addTask(store.columns()[0].id, { title: 'Task', description: '' });
+      let blob: Blob | undefined;
+      URL.createObjectURL = vi.fn((value: Blob) => {
+        blob = value;
+        return 'blob:board';
+      });
+      URL.revokeObjectURL = vi.fn();
+      let link: HTMLAnchorElement | undefined;
+      vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (
+        this: HTMLAnchorElement,
+      ) {
+        link = this;
+      });
+
+      element.querySelector<HTMLButtonElement>('.export-board')!.click();
+
+      expect(link?.href).toBe('blob:board');
+      expect(link?.download).toMatch(/^kanban-board-\d{4}-\d{2}-\d{2}\.json$/);
+      const file = JSON.parse(await blob!.text());
+      expect(file.format).toBe('angular-sandbox.kanban');
+      expect(file.columns).toEqual(store.columns());
+    });
+
+    it('imports a board from a file and undoes the import', async () => {
+      await importText(
+        JSON.stringify({
+          format: 'angular-sandbox.kanban',
+          version: 1,
+          columns: [
+            { id: 'a', name: 'Ideas', tasks: [{ id: 't', title: 'Idea', description: '' }] },
+          ],
+        }),
+      );
+      // Merged in front of the default columns, as it has no predecessor in the file.
+      expect(columnNames()).toEqual(['Ideas', 'To do', 'In progress', 'Done']);
+      expect(taskTitles(0)).toEqual(['Idea']);
+      expect(snackBarMessages).toEqual(['Imported 1 column and 1 task from "board.json"']);
+
+      snackBarAction.next();
+      await fixture.whenStable();
+      expect(columnNames()).toEqual(['To do', 'In progress', 'Done']);
+    });
+
+    it('reports a file that changes nothing', async () => {
+      const text = JSON.stringify(store.columns());
+      await importText(text);
+      expect(snackBarMessages).toEqual(['The board already has everything in "board.json".']);
+    });
+
+    it('keeps the board and reports an invalid file', async () => {
+      await importText('not json', 'notes.txt');
+      expect(columnNames()).toEqual(['To do', 'In progress', 'Done']);
+      expect(snackBarMessages).toEqual(['"notes.txt" is not a kanban board file.']);
+    });
   });
 });

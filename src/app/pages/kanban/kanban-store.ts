@@ -7,9 +7,12 @@ import {
   KanbanBoard,
   KanbanColumn,
   KanbanTask,
+  mergeBoards,
+  MergeResult,
   move,
   parseBoard,
   TaskContent,
+  timestamp,
 } from './kanban-board';
 
 export const KANBAN_STORAGE_KEY = 'angular-sandbox.kanban.board';
@@ -25,20 +28,26 @@ export class KanbanStore {
   readonly columns = this.board.asReadonly();
 
   addColumn(name: string): KanbanColumn {
-    const column: KanbanColumn = { id: createId(), name, tasks: [] };
+    const column: KanbanColumn = { id: createId(), name, updatedAt: timestamp(), tasks: [] };
     this.update((board) => [...board, column]);
     return column;
   }
 
   renameColumn(columnId: string, name: string): void {
     this.update((board) =>
-      board.map((column) => (column.id === columnId ? { ...column, name } : column)),
+      board.map((column) =>
+        column.id === columnId ? { ...column, name, updatedAt: timestamp() } : column,
+      ),
     );
   }
 
+  /** Moves a column. Only the moved column counts as updated. */
   moveColumn(from: number, to: number): void {
-    if (from !== to) {
-      this.update((board) => move(board, from, to));
+    const column = this.board()[from];
+    if (from !== to && column) {
+      this.update((board) =>
+        move(board, from, to).map((c) => (c === column ? { ...c, updatedAt: timestamp() } : c)),
+      );
     }
   }
 
@@ -59,8 +68,32 @@ export class KanbanStore {
     };
   }
 
+  /**
+   * Merges an imported board into this one; see {@link mergeBoards}. Undo restores the board
+   * as it was before the merge.
+   */
+  mergeBoard(incoming: KanbanBoard): MergeResult & { undo: Undo } {
+    const result = mergeBoards(this.board(), incoming);
+    return { ...result, undo: this.replaceBoard(result.board) };
+  }
+
+  /** Replaces the whole board. Undo restores the previous board while nothing else changed. */
+  replaceBoard(board: KanbanBoard): Undo {
+    const previous = this.board();
+    this.update(() => board);
+    const replaced = this.board();
+    return () => {
+      // Only undo while the board is unchanged, so later edits are never lost silently.
+      if (this.board() !== replaced) {
+        return false;
+      }
+      this.update(() => previous);
+      return true;
+    };
+  }
+
   addTask(columnId: string, content: TaskContent): KanbanTask {
-    const task: KanbanTask = { id: createId(), ...content };
+    const task: KanbanTask = { id: createId(), ...content, updatedAt: timestamp() };
     this.updateColumn(columnId, (tasks) => [...tasks, task]);
     return task;
   }
@@ -72,7 +105,7 @@ export class KanbanStore {
           ? {
               ...column,
               tasks: column.tasks.map((task) =>
-                task.id === taskId ? { ...task, ...content } : task,
+                task.id === taskId ? { ...task, ...content, updatedAt: timestamp() } : task,
               ),
             }
           : column,
@@ -80,19 +113,24 @@ export class KanbanStore {
     );
   }
 
-  /** Moves a task to `index` in the target column, which may be the column it is in. */
+  /**
+   * Moves a task to `index` in the target column, which may be the column it is in. Only the
+   * moved task counts as updated.
+   */
   moveTask(taskId: string, toColumnId: string, index: number): void {
     const from = this.locateTask(taskId);
     if (!from || !this.board().some((column) => column.id === toColumnId)) {
       return;
     }
+    const task = { ...from.column.tasks[from.index], updatedAt: timestamp() };
     if (from.column.id === toColumnId) {
       if (from.index !== index) {
-        this.updateColumn(toColumnId, (tasks) => move(tasks, from.index, index));
+        this.updateColumn(toColumnId, (tasks) =>
+          move(tasks, from.index, index).map((t) => (t.id === taskId ? task : t)),
+        );
       }
       return;
     }
-    const task = from.column.tasks[from.index];
     this.update((board) =>
       board.map((column) => {
         if (column.id === from.column.id) {
