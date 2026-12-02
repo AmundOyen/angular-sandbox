@@ -5,16 +5,26 @@ import { MAT_DIALOG_DATA, MatDialogModule, MatDialogRef } from '@angular/materia
 import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatInputModule } from '@angular/material/input';
 
-import { TaskContent } from './kanban-board';
+import { KanbanColumn, TaskContent } from './kanban-board';
 
 export interface TaskDialogData {
-  /** The column the task is (or will be) in, shown in the title. */
-  readonly columnName: string;
+  /** The column the task is (or will be) in. */
+  readonly column: KanbanColumn;
+  /** All columns, offered as move targets when editing a task. */
+  readonly columns: readonly KanbanColumn[];
   /** The task to edit, or `null` to add a new one. */
   readonly task: TaskContent | null;
 }
 
-/** Dialog for adding or editing a task's title and description. Closes with the new content. */
+export interface TaskDialogResult extends TaskContent {
+  /** The column the task should be in; differs from `data.column` when it is moved. */
+  readonly columnId: string;
+}
+
+/**
+ * Dialog for adding or editing a task's title and description. When editing, it also lets the
+ * task be moved to another column, so tasks can be moved without drag and drop.
+ */
 @Component({
   selector: 'kanban-task-dialog',
   imports: [
@@ -25,7 +35,7 @@ export interface TaskDialogData {
     ReactiveFormsModule,
   ],
   template: `
-    <h2 mat-dialog-title>{{ data.task ? 'Edit task' : 'Add task to ' + data.columnName }}</h2>
+    <h2 mat-dialog-title>{{ data.task ? 'Edit task' : 'Add task to ' + data.column.name }}</h2>
     <form [formGroup]="form" (ngSubmit)="save()">
       <mat-dialog-content>
         <mat-form-field appearance="outline">
@@ -46,6 +56,19 @@ export interface TaskDialogData {
           ></textarea>
           <mat-hint>Optional</mat-hint>
         </mat-form-field>
+        @if (data.task && data.columns.length > 1) {
+          <mat-form-field appearance="outline">
+            <mat-label>Column</mat-label>
+            <select matNativeControl formControlName="columnId">
+              @for (column of data.columns; track column.id) {
+                <option [value]="column.id">{{ column.name }}</option>
+              }
+            </select>
+            @if (form.controls.columnId.value !== data.column.id) {
+              <mat-hint>Moves the task to the end of this column</mat-hint>
+            }
+          </mat-form-field>
+        }
       </mat-dialog-content>
       <mat-dialog-actions align="end">
         <button matButton type="button" mat-dialog-close>Cancel</button>
@@ -67,7 +90,7 @@ export interface TaskDialogData {
 })
 export class TaskDialog {
   protected readonly data = inject<TaskDialogData>(MAT_DIALOG_DATA);
-  private readonly dialogRef = inject<MatDialogRef<TaskDialog, TaskContent>>(MatDialogRef);
+  private readonly dialogRef = inject<MatDialogRef<TaskDialog, TaskDialogResult>>(MatDialogRef);
 
   /** @internal Exposed for tests. */
   readonly form = new FormGroup({
@@ -76,6 +99,7 @@ export class TaskDialog {
       validators: [Validators.required, Validators.pattern(/\S/)],
     }),
     description: new FormControl(this.data.task?.description ?? '', { nonNullable: true }),
+    columnId: new FormControl(this.data.column.id, { nonNullable: true }),
   });
 
   protected save(): void {
@@ -83,7 +107,7 @@ export class TaskDialog {
       this.form.markAllAsTouched();
       return;
     }
-    const { title, description } = this.form.getRawValue();
-    this.dialogRef.close({ title: title.trim(), description: description.trim() });
+    const { title, description, columnId } = this.form.getRawValue();
+    this.dialogRef.close({ title: title.trim(), description: description.trim(), columnId });
   }
 }

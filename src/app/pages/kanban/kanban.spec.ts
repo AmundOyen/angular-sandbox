@@ -5,15 +5,16 @@ import { MatSnackBar } from '@angular/material/snack-bar';
 import { By } from '@angular/platform-browser';
 import { of, Subject } from 'rxjs';
 
-import { TaskContent } from './kanban-board';
 import { Kanban } from './kanban';
 import { KanbanStore } from './kanban-store';
+import { TaskDialogResult } from './task-dialog';
 
 describe('Kanban', () => {
   let fixture: ComponentFixture<Kanban>;
   let element: HTMLElement;
   let store: KanbanStore;
-  let dialogResult: TaskContent | undefined;
+  let dialogResult: TaskDialogResult | undefined;
+  let dialogData: unknown;
   let snackBarAction: Subject<void>;
 
   beforeEach(async () => {
@@ -25,7 +26,12 @@ describe('Kanban', () => {
       providers: [
         {
           provide: MatDialog,
-          useValue: { open: () => ({ afterClosed: () => of(dialogResult) }) },
+          useValue: {
+            open: (_: unknown, config: { data: unknown }) => {
+              dialogData = config.data;
+              return { afterClosed: () => of(dialogResult) };
+            },
+          },
         },
         {
           provide: MatSnackBar,
@@ -107,7 +113,7 @@ describe('Kanban', () => {
   });
 
   it('adds a task from the dialog', async () => {
-    dialogResult = { title: 'Write docs', description: 'README' };
+    dialogResult = { title: 'Write docs', description: 'README', columnId: 'ignored' };
     column(0).querySelector<HTMLButtonElement>('.add-task')!.click();
     await fixture.whenStable();
 
@@ -125,10 +131,26 @@ describe('Kanban', () => {
     store.addTask(store.columns()[0].id, { title: 'Old', description: '' });
     await fixture.whenStable();
 
-    dialogResult = { title: 'New', description: '' };
+    const columns = store.columns();
+    dialogResult = { title: 'New', description: '', columnId: columns[0].id };
     column(0).querySelector<HTMLButtonElement>('.task-body')!.click();
     await fixture.whenStable();
     expect(taskTitles(0)).toEqual(['New']);
+    expect(dialogData).toEqual(expect.objectContaining({ column: columns[0], columns }));
+  });
+
+  it('moves an edited task to the end of the chosen column', async () => {
+    const [todo, , done] = store.columns();
+    store.addTask(todo.id, { title: 'Task', description: '' });
+    store.addTask(done.id, { title: 'Existing', description: '' });
+    await fixture.whenStable();
+
+    dialogResult = { title: 'Task', description: '', columnId: done.id };
+    column(0).querySelector<HTMLButtonElement>('.task-body')!.click();
+    await fixture.whenStable();
+
+    expect(taskTitles(0)).toEqual([]);
+    expect(taskTitles(2)).toEqual(['Existing', 'Task']);
   });
 
   it('deletes a task and restores it on undo', async () => {

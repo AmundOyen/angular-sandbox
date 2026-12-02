@@ -14,9 +14,9 @@ import { MatIconModule } from '@angular/material/icon';
 import { MatSnackBar } from '@angular/material/snack-bar';
 import { MatTooltipModule } from '@angular/material/tooltip';
 
-import { KanbanColumn, KanbanTask, TaskContent } from './kanban-board';
+import { KanbanColumn, KanbanTask } from './kanban-board';
 import { KanbanStore, Undo } from './kanban-store';
-import { TaskDialog, TaskDialogData } from './task-dialog';
+import { TaskDialog, TaskDialogData, TaskDialogResult } from './task-dialog';
 
 /** Focuses and selects an input once it has rendered. */
 @Directive({ selector: 'input[kanbanAutoSelect]' })
@@ -101,26 +101,36 @@ export class Kanban {
   }
 
   protected addTask(column: KanbanColumn): void {
-    this.openTaskDialog({ columnName: column.name, task: null }, (content) =>
-      this.store.addTask(column.id, content),
+    this.openTaskDialog(column, null, ({ title, description }) =>
+      this.store.addTask(column.id, { title, description }),
     );
   }
 
+  /** Saves the edits and, if another column was chosen, moves the task to the end of it. */
   protected editTask(column: KanbanColumn, task: KanbanTask): void {
-    this.openTaskDialog({ columnName: column.name, task }, (content) =>
-      this.store.updateTask(task.id, content),
-    );
+    this.openTaskDialog(column, task, ({ title, description, columnId }) => {
+      this.store.updateTask(task.id, { title, description });
+      if (columnId !== column.id) {
+        const target = this.store.columns().find((c) => c.id === columnId);
+        this.store.moveTask(task.id, columnId, target?.tasks.length ?? 0);
+      }
+    });
   }
 
   protected deleteTask(task: KanbanTask): void {
     this.offerUndo(`Deleted "${task.title}"`, this.store.removeTask(task.id));
   }
 
-  private openTaskDialog(data: TaskDialogData, save: (content: TaskContent) => void): void {
+  private openTaskDialog(
+    column: KanbanColumn,
+    task: KanbanTask | null,
+    save: (result: TaskDialogResult) => void,
+  ): void {
+    const data: TaskDialogData = { column, columns: this.store.columns(), task };
     this.dialog
-      .open<TaskDialog, TaskDialogData, TaskContent>(TaskDialog, { data, width: '480px' })
+      .open<TaskDialog, TaskDialogData, TaskDialogResult>(TaskDialog, { data, width: '480px' })
       .afterClosed()
-      .subscribe((content) => content && save(content));
+      .subscribe((result) => result && save(result));
   }
 
   private offerUndo(message: string, undo: Undo): void {
