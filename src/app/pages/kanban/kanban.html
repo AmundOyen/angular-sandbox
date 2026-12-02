@@ -1,0 +1,116 @@
+<header class="page-header">
+  <div>
+    <h1>Kanban</h1>
+    <p class="hint">
+      Drag a column by its handle to reorder it, and drag tasks within and between columns. Click a
+      column name to rename it, and a task to edit it. The board is remembered in this browser.
+    </p>
+  </div>
+  <button matButton="tonal" class="add-column" (click)="addColumn()">
+    <mat-icon>add</mat-icon>
+    Add column
+  </button>
+</header>
+
+<div
+  class="board"
+  cdkDropList
+  cdkDropListOrientation="horizontal"
+  cdkDropListLockAxis="x"
+  (cdkDropListDropped)="dropColumn($event)"
+>
+  @for (column of store.columns(); track column.id) {
+    <section
+      class="column"
+      cdkDrag
+      [attr.data-column-id]="column.id"
+      [attr.aria-labelledby]="'kanban-column-name-' + column.id"
+    >
+      <header class="column-header">
+        <mat-icon class="drag-handle" cdkDragHandle aria-hidden="true">drag_indicator</mat-icon>
+
+        @if (renamingId() === column.id) {
+          <input
+            #nameInput
+            kanbanAutoSelect
+            class="column-name-input"
+            aria-label="Column name"
+            autocomplete="off"
+            [value]="column.name"
+            (keydown.enter)="commitRename(column, nameInput.value)"
+            (keydown.escape)="cancelRename()"
+            (blur)="commitRename(column, nameInput.value)"
+          />
+        } @else {
+          <h2 class="column-name" [id]="'kanban-column-name-' + column.id">
+            <button type="button" title="Click to rename" (click)="startRename(column)">
+              {{ column.name }}
+            </button>
+          </h2>
+        }
+
+        <span class="count" [attr.aria-label]="column.tasks.length + ' tasks'">{{
+          column.tasks.length
+        }}</span>
+        <button
+          mat-icon-button
+          class="delete-column"
+          matTooltip="Delete column"
+          [attr.aria-label]="'Delete column ' + column.name"
+          (click)="deleteColumn(column)"
+        >
+          <mat-icon>delete</mat-icon>
+        </button>
+      </header>
+
+      <ul
+        class="task-list"
+        cdkDropList
+        [id]="taskListId(column)"
+        [cdkDropListData]="column"
+        [cdkDropListConnectedTo]="taskListIds()"
+        (cdkDropListDropped)="dropTask($event)"
+      >
+        @for (task of column.tasks; track task.id) {
+          <li
+            class="task"
+            cdkDrag
+            [cdkDragData]="task"
+            [cdkDragStartDelay]="dragStartDelay"
+            [attr.data-task-id]="task.id"
+          >
+            <button
+              type="button"
+              class="task-body"
+              title="Click to edit"
+              (click)="editTask(column, task)"
+              (keydown.delete)="deleteTask(task)"
+            >
+              <span class="task-title">{{ task.title }}</span>
+              @if (task.description) {
+                <span class="task-description">{{ task.description }}</span>
+              }
+            </button>
+            <button
+              mat-icon-button
+              class="delete-task"
+              [attr.aria-label]="'Delete task ' + task.title"
+              (click)="deleteTask(task)"
+            >
+              <mat-icon>close</mat-icon>
+            </button>
+          </li>
+        } @empty {
+          <li class="empty" aria-hidden="true">Drop tasks here</li>
+        }
+      </ul>
+
+      <button matButton class="add-task" (click)="addTask(column)">
+        <mat-icon>add</mat-icon>
+        Add task
+      </button>
+    </section>
+  } @empty {
+    <p class="no-columns">No columns yet. Add one to get started.</p>
+  }
+</div>

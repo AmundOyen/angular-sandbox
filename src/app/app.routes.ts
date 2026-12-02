@@ -20,6 +20,12 @@ export const routes: Routes = [
     data: { navIcon: 'crop' },
   },
   {
+    path: 'kanban',
+    loadComponent: () => import('./pages/kanban/kanban').then((m) => m.Kanban),
+    title: 'Kanban',
+    data: { navIcon: 'view_kanban' },
+  },
+  {
     path: 'material-icons',
     loadComponent: () =>
       import('./pages/material-icons/material-icons').then((m) => m.MaterialIcons),
