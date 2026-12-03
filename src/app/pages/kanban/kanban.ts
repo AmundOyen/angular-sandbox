@@ -142,6 +142,14 @@ export class Kanban {
     this.offerUndo(`Deleted "${column.name}"${tasks}`, this.store.removeColumn(column.id));
   }
 
+  protected clearColumn(column: KanbanColumn): void {
+    const count = column.tasks.length;
+    this.offerUndo(
+      `Cleared ${count} ${count === 1 ? 'task' : 'tasks'} from "${column.name}"`,
+      this.store.clearColumn(column.id),
+    );
+  }
+
   protected dropColumn(event: CdkDragDrop<unknown>): void {
     this.store.moveColumn(event.previousIndex, event.currentIndex);
   }

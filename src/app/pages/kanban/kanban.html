@@ -96,6 +96,16 @@
         }}</span>
         <button
           mat-icon-button
+          class="clear-column"
+          matTooltip="Clear column"
+          [attr.aria-label]="'Remove all tasks from ' + column.name"
+          [disabled]="column.tasks.length === 0"
+          (click)="clearColumn(column)"
+        >
+          <mat-icon>clear_all</mat-icon>
+        </button>
+        <button
+          mat-icon-button
           class="delete-column"
           matTooltip="Delete column"
           [attr.aria-label]="'Delete column ' + column.name"

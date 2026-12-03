@@ -126,6 +126,29 @@ describe('Kanban', () => {
     expect(columnNames()).toEqual(['To do', 'In progress', 'Done']);
   });
 
+  it('clears a column and restores its tasks on undo', async () => {
+    const [todo] = store.columns();
+    store.addTask(todo.id, { title: 'A', description: '' });
+    store.addTask(todo.id, { title: 'B', description: '' });
+    await fixture.whenStable();
+
+    column(0).querySelector<HTMLButtonElement>('.clear-column')!.click();
+    await fixture.whenStable();
+    expect(taskTitles(0)).toEqual([]);
+    expect(columnNames()).toEqual(['To do', 'In progress', 'Done']);
+    expect(snackBarMessages).toEqual(['Cleared 2 tasks from "To do"']);
+
+    snackBarAction.next();
+    await fixture.whenStable();
+    expect(taskTitles(0)).toEqual(['A', 'B']);
+  });
+
+  it('disables the clear button for an empty column', () => {
+    const button = column(0).querySelector<HTMLButtonElement>('.clear-column')!;
+    expect(button.disabled).toBe(true);
+    expect(button.getAttribute('aria-label')).toBe('Remove all tasks from To do');
+  });
+
   it('reorders columns on drop', async () => {
     fixture.debugElement
       .query(By.css('.board'))
