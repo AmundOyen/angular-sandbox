@@ -302,7 +302,7 @@ describe('Kanban', () => {
           format: 'angular-sandbox.kanban',
           version: 1,
           columns: [],
-          deleted: { [todo.id]: '2026-12-01T10:00:00.000Z' },
+          deleted: { [todo.id]: new Date().toISOString() },
         }),
       );
       expect(columnNames()).toEqual(['In progress', 'Done']);

@@ -4,13 +4,20 @@ import {
   KanbanTask,
   mergeBoards,
   parseBoardFile,
+  pruneTombstones,
   serializeBoard,
+  TOMBSTONE_RETENTION_MS,
   Tombstones,
 } from './kanban-board';
 
 const OLD = '2026-12-01T10:00:00.000Z';
 const NEW = '2026-12-01T11:00:00.000Z';
 const NEWER = '2026-12-01T12:00:00.000Z';
+/** "Now" for merges, fixed so the deletions in these tests never get old enough to be dropped. */
+const NOW = Date.parse('2026-12-02T00:00:00.000Z');
+const DAY = 24 * 60 * 60 * 1000;
+/** A deletion just older than the retention period. */
+const EXPIRED = new Date(NOW - TOMBSTONE_RETENTION_MS - DAY).toISOString();
 
 /** Merges boards (with optional deletions), returning the merged columns and the counts. */
 function merge(
@@ -21,6 +28,7 @@ function merge(
   const result = mergeBoards(
     { columns: local, deleted: deleted.local ?? {} },
     { columns: incoming, deleted: deleted.incoming ?? {} },
+    NOW,
   );
   return { board: result.state.columns, columns: result.columns, tasks: result.tasks, result };
 }
@@ -152,6 +160,31 @@ describe('mergeBoards', () => {
       expect(result.changed).toBe(true);
       expect(result.removed).toBe(0);
     });
+  });
+});
+
+describe('old deletions', () => {
+  it('drops deletions older than the retention period and keeps the rest', () => {
+    const deleted = { old: EXPIRED, recent: NEW };
+    expect(pruneTombstones(deleted, NOW)).toEqual({ recent: NEW });
+  });
+
+  it('keeps the same object when nothing is old enough to drop', () => {
+    const deleted = { recent: NEW };
+    expect(pruneTombstones(deleted, NOW)).toBe(deleted);
+  });
+
+  it('forgets old deletions on both sides when merging, without counting it as a change', () => {
+    const { result } = merge([], [], { local: { a: EXPIRED, b: NEW }, incoming: { c: EXPIRED } });
+    expect(result.state.deleted).toEqual({ b: NEW });
+    expect(result.changed).toBe(false);
+  });
+
+  it('no longer removes an item whose deletion has been forgotten', () => {
+    const local = [column('todo', [task('a', '1970-01-01T00:00:00.000Z')])];
+    const { board, result } = merge(local, [], { incoming: { a: EXPIRED } });
+    expect(summary(board)).toEqual(['todo: a']);
+    expect(result.removed).toBe(0);
   });
 });
 
