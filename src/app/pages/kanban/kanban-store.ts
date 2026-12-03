@@ -234,6 +234,36 @@ export class KanbanStore {
     };
   }
 
+  /**
+   * Removes every task in the column, recording them as deleted, and keeps the column. Undo puts
+   * them back at the top of the column in their old order, except any that are on the board again.
+   */
+  clearColumn(columnId: string): Undo {
+    const column = this.columns().find((c) => c.id === columnId);
+    if (!column || column.tasks.length === 0) {
+      return () => false;
+    }
+    const cleared = column.tasks;
+    this.updateColumn(
+      columnId,
+      () => [],
+      cleared.map((task) => task.id),
+    );
+    return () => {
+      const restorable = cleared.filter((task) => !this.locateTask(task.id));
+      if (!this.columns().some((c) => c.id === columnId) || restorable.length === 0) {
+        return false;
+      }
+      // Restamped, so the restored tasks win over their deletion on other devices too.
+      const updatedAt = timestamp();
+      this.updateColumn(columnId, (tasks) => [
+        ...restorable.map((task) => ({ ...task, updatedAt })),
+        ...tasks,
+      ]);
+      return true;
+    };
+  }
+
   /** Merges the board from the cloud into this one, and saves back whatever the cloud lacks. */
   private receive(remote: BoardState | null): void {
     const local = this.state();

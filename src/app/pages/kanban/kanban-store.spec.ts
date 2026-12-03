@@ -162,6 +162,39 @@ describe('KanbanStore', () => {
     expect(titles(store, 0)).toEqual(['A', 'B', 'C']);
   });
 
+  it('clears a column, records the deletions, and undoes it at the top', () => {
+    const store = create();
+    const [todo] = store.columns();
+    const a = store.addTask(todo.id, { title: 'A', description: '' });
+    const b = store.addTask(todo.id, { title: 'B', description: '' });
+
+    const undo = store.clearColumn(todo.id);
+    expect(titles(store, 0)).toEqual([]);
+    expect(names(store)).toEqual(['To do', 'In progress', 'Done']);
+    expect(Object.keys(store.boardState().deleted).sort()).toEqual([a.id, b.id].sort());
+
+    store.addTask(todo.id, { title: 'Added later', description: '' });
+    expect(undo()).toBe(true);
+    expect(titles(store, 0)).toEqual(['A', 'B', 'Added later']);
+    expect(undo()).toBe(false);
+  });
+
+  it('does nothing when clearing an empty column', () => {
+    const store = create();
+    const before = store.boardState();
+    expect(store.clearColumn(store.columns()[0].id)()).toBe(false);
+    expect(store.boardState()).toBe(before);
+  });
+
+  it('cannot undo a clear once the column is gone', () => {
+    const store = create();
+    const [todo] = store.columns();
+    store.addTask(todo.id, { title: 'A', description: '' });
+    const undo = store.clearColumn(todo.id);
+    store.removeColumn(todo.id);
+    expect(undo()).toBe(false);
+  });
+
   it('cannot undo a task delete once its column is gone', () => {
     const store = create();
     const todo = store.columns()[0];
@@ -235,6 +268,18 @@ describe('KanbanStore', () => {
       vi.setSystemTime(new Date('2026-12-01T12:00:00Z'));
       undo();
       // Newer than the deletion, so it also wins on devices that already have the deletion.
+      expect(store.columns()[0].tasks[0].updatedAt).toBe('2026-12-01T12:00:00.000Z');
+    });
+
+    it('restamps the tasks an undone clear restores', () => {
+      const store = create();
+      const [todo] = store.columns();
+      store.addTask(todo.id, { title: 'A', description: '' });
+      vi.setSystemTime(T1);
+      const undo = store.clearColumn(todo.id);
+
+      vi.setSystemTime(new Date('2026-12-01T12:00:00Z'));
+      undo();
       expect(store.columns()[0].tasks[0].updatedAt).toBe('2026-12-01T12:00:00.000Z');
     });
   });
