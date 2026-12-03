@@ -125,6 +125,22 @@ export interface BoardState {
   readonly deleted: Tombstones;
 }
 
+/**
+ * How long a deletion is remembered. A device that was offline for longer than this, and still
+ * has a copy of an item deleted elsewhere, can bring that item back when it syncs.
+ */
+export const TOMBSTONE_RETENTION_MS = 90 * 24 * 60 * 60 * 1000;
+
+/**
+ * Drops deletions recorded more than {@link TOMBSTONE_RETENTION_MS} before `now`. Returns
+ * `deleted` itself when nothing is dropped, so unchanged state keeps its identity.
+ */
+export function pruneTombstones(deleted: Tombstones, now = Date.now()): Tombstones {
+  const cutoff = now - TOMBSTONE_RETENTION_MS;
+  const kept = Object.entries(deleted).filter(([, deletedAt]) => Date.parse(deletedAt) >= cutoff);
+  return kept.length === Object.keys(deleted).length ? deleted : Object.fromEntries(kept);
+}
+
 /** Returns the tombstones in `value`, dropping malformed entries. */
 export function parseTombstones(value: unknown): Tombstones {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) {
@@ -215,10 +231,18 @@ export interface MergeResult {
  *
  * Deletions are merged too: an item is removed if either side deleted it at or after its last
  * update. An item updated after it was deleted is kept, and so is a deleted column that holds a
- * task updated after the column was deleted, so no newer work is lost.
+ * task updated after the column was deleted, so no newer work is lost. Deletions older than
+ * {@link TOMBSTONE_RETENTION_MS} are forgotten (see {@link pruneTombstones}).
  */
-export function mergeBoards(local: BoardState, incoming: BoardState): MergeResult {
-  const deleted = mergeTombstones(local.deleted, incoming.deleted);
+export function mergeBoards(
+  local: BoardState,
+  incoming: BoardState,
+  now = Date.now(),
+): MergeResult {
+  // Old deletions are dropped on both sides while merging, so every device drops the same ones
+  // and none of them saves them back to the others.
+  const localDeleted = pruneTombstones(local.deleted, now);
+  const deleted = mergeTombstones(localDeleted, pruneTombstones(incoming.deleted, now));
   const alive = (item: { id: string; updatedAt: string }) =>
     !(item.id in deleted) || Date.parse(item.updatedAt) > Date.parse(deleted[item.id]);
   /** A deleted column's deletion time, in the shape {@link isNewer} compares. */
@@ -252,7 +276,7 @@ export function mergeBoards(local: BoardState, incoming: BoardState): MergeResul
   const after = ids(columns);
   const removed = [...before].filter((id) => !after.has(id) && id in deleted).length;
   const added = [...columnWins, ...taskWins].filter((id) => after.has(id));
-  const changedDeletions = Object.keys(deleted).some((id) => deleted[id] !== local.deleted[id]);
+  const changedDeletions = Object.keys(deleted).some((id) => deleted[id] !== localDeleted[id]);
 
   return {
     state: { columns, deleted },

@@ -9,6 +9,7 @@ import {
   move,
   NEVER_UPDATED,
   parseBoardFile,
+  TOMBSTONE_RETENTION_MS,
   parseBoardState,
   serializeBoard,
 } from './kanban-board';
@@ -19,6 +20,11 @@ import {
   SAVE_DELAY_MS,
 } from './kanban-store';
 import { FakeKanbanCloud, provideKanbanTesting } from './testing';
+
+/** A deletion time that is recent whenever the tests run. */
+const recent = () => new Date().toISOString();
+/** A deletion time just older than the retention period. */
+const expired = () => new Date(Date.now() - TOMBSTONE_RETENTION_MS - 60_000).toISOString();
 
 describe('KanbanStore', () => {
   let cloud: FakeKanbanCloud;
@@ -64,10 +70,28 @@ describe('KanbanStore', () => {
   it("restores the user's board from local storage", () => {
     const state: BoardState = {
       columns: [{ id: 'a', name: 'Backlog', updatedAt: NEVER_UPDATED, tasks: [] }],
-      deleted: { gone: NEVER_UPDATED },
+      deleted: { gone: recent() },
     };
     localStorage.setItem(kanbanStorageKey(TEST_USER.uid), JSON.stringify(state));
     expect(create().boardState()).toEqual(state);
+  });
+
+  it('drops old deletions when loading the board', () => {
+    const state: BoardState = { columns: [], deleted: { old: expired(), kept: recent() } };
+    localStorage.setItem(kanbanStorageKey(TEST_USER.uid), JSON.stringify(state));
+    expect(Object.keys(create().boardState().deleted)).toEqual(['kept']);
+  });
+
+  it('drops old deletions with the next change', () => {
+    const store = create();
+    store.mergeBoard({ columns: [], deleted: { soon: recent() } });
+    vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + TOMBSTONE_RETENTION_MS + 60_000 });
+    try {
+      store.addColumn('Later');
+      expect(store.boardState().deleted).toEqual({});
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('moves the board saved before sign-in to the first user', () => {
@@ -305,7 +329,7 @@ describe('KanbanStore', () => {
     const [todo] = store.columns();
     const result = store.mergeBoard({
       columns: [],
-      deleted: { [todo.id]: '2026-12-01T10:00:00.000Z' },
+      deleted: { [todo.id]: recent() },
     });
     expect(result.removed).toBe(1);
     expect(names(store)).toEqual(['In progress', 'Done']);
@@ -389,7 +413,7 @@ describe('KanbanStore', () => {
 
       cloud.emit({
         columns: store.columns().slice(1),
-        deleted: { [todo.id]: '2026-12-01T10:00:00.000Z' },
+        deleted: { [todo.id]: recent() },
       });
       await settle();
       expect(names(store)).toEqual(['In progress', 'Done']);
@@ -402,12 +426,27 @@ describe('KanbanStore', () => {
       await settle();
       store.addColumn('Local');
       // Another device saves before this one does.
-      cloud.emit({ columns: [...defaultBoard()], deleted: { other: NEVER_UPDATED } });
+      const other = recent();
+      cloud.emit({ columns: [...defaultBoard()], deleted: { other } });
       await settle();
 
       const last = cloud.saves.at(-1)!;
       expect(last.columns.map((c) => c.name)).toContain('Local');
-      expect(last.deleted).toEqual({ other: NEVER_UPDATED });
+      expect(last.deleted).toEqual({ other });
+    });
+
+    it('does not take or save back old deletions from the cloud', async () => {
+      cloud.remote = { columns: [...defaultBoard()], deleted: { old: expired() } };
+      const store = create();
+      await settle();
+      expect(store.boardState().deleted).toEqual({});
+      // Nothing is newer here, so nothing is saved: the devices don't keep overwriting each other.
+      expect(cloud.saves).toEqual([]);
+      expect(store.syncStatus()).toBe('synced');
+
+      store.addColumn('Local');
+      await settle();
+      expect(cloud.saves.at(-1)!.deleted).toEqual({});
     });
 
     it('reports errors, keeps working locally, and retries on the next change', async () => {

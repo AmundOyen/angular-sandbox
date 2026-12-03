@@ -13,6 +13,7 @@ import {
   MergeResult,
   move,
   parseBoardState,
+  pruneTombstones,
   TaskContent,
   timestamp,
 } from './kanban-board';
@@ -355,7 +356,12 @@ export class KanbanStore {
     });
   }
 
+  /** Applies a local change, dropping old deletions, and saves it. */
   private set(state: BoardState): void {
+    const deleted = pruneTombstones(state.deleted);
+    if (deleted !== state.deleted) {
+      state = { ...state, deleted };
+    }
     this.state.set(state);
     writeState(this.storageKey(), state);
     this.saveSoon();
@@ -368,7 +374,8 @@ export class KanbanStore {
   /** The cached board, else the board from before sign-in existed, else the default board. */
   private restore(): BoardState {
     const key = this.storageKey();
-    const cached = key ? readState(key) : null;
+    const saved = key ? readState(key) : null;
+    const cached = saved && { ...saved, deleted: pruneTombstones(saved.deleted) };
     if (cached || !key) {
       return cached ?? { columns: defaultBoard(), deleted: {} };
     }
