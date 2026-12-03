@@ -23,13 +23,27 @@ p {
   color: var(--mat-sys-on-surface-variant);
 }
 
-.google {
-  gap: 4px;
+// The button puts its content in a label where the logo and spinner would sit on the text
+// baseline, above the middle. Lay them out in a flex row instead, centred vertically. A block-level
+// flex row, not inline-flex, so no line box adds room for descenders below it.
+.google-content {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.google-mark {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
 }
 
 .google-logo {
-  width: 18px;
-  height: 18px;
+  display: block;
+  box-sizing: border-box;
+  width: 24px;
+  height: 24px;
   // The logo needs a white backing to keep Google's colours legible on the filled button.
   padding: 3px;
   border-radius: 50%;
