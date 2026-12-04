@@ -19,13 +19,13 @@ import {
 import { ColorField } from '../color-field/color-field';
 import {
   Arrange,
-  arrangeShape,
+  arrangeShapes,
   artboardSize,
   convertShape,
   DEFAULT_TEMPLATE,
   Drawing,
   DrawingHistory,
-  duplicateShape,
+  duplicateShapes,
   EMPTY_DRAWING,
   EMPTY_HISTORY,
   findShape,
@@ -35,15 +35,17 @@ import {
   minArtboardSize,
   moveShapeTo,
   removeShape,
+  removeShapes,
   resizeArtboard,
+  selectionBounds,
   setShapeOrientation,
   setShapeRatio,
   Shape,
-  shapeArea,
   ShapeStyle,
   ShapeTemplate,
   templateOf,
   updateShape,
+  updateShapes,
 } from '../drawing';
 import { ShapeCanvas, ShapeTool } from '../shape-canvas/shape-canvas';
 import { ShapeLayers } from '../shape-layers/shape-layers';
@@ -101,10 +103,10 @@ function isTextField(target: EventTarget | null): boolean {
 export class ShapeDesigner {
   readonly drawing = model<Drawing>(EMPTY_DRAWING);
   readonly history = model<DrawingHistory>(EMPTY_HISTORY);
-  /** Whether dragged nodes and handles line up with the artboard and other nodes. */
+  /** Whether dragged shapes, nodes and handles line up with the artboard and other shapes. */
   readonly snap = model(true);
-  /** The id of the selected shape. */
-  readonly selected = model<string | null>(null);
+  /** The ids of the selected shapes, the one selected last at the end. */
+  readonly selected = model<readonly string[]>([]);
 
   readonly tool = signal<ShapeTool>('select');
 
@@ -119,8 +121,37 @@ export class ShapeDesigner {
   readonly canRedo = computed(() => this.history().redo.length > 0);
 
   protected readonly size = computed(() => artboardSize(this.drawing()));
-  protected readonly selectedShape = computed(() => findShape(this.drawing(), this.selected()));
+  protected readonly selectedShapes = computed(() => {
+    const drawing = this.drawing();
+    return this.selected()
+      .map((id) => findShape(drawing, id))
+      .filter((shape): shape is Shape => !!shape);
+  });
+  /** The selected shape, if just one is: its outline, kind and ratio can be edited. */
+  protected readonly selectedShape = computed(() => {
+    const shapes = this.selectedShapes();
+    return shapes.length === 1 ? shapes[0] : undefined;
+  });
   protected readonly free = computed(() => this.selectedShape()?.kind === 'free');
+
+  /** How the selected shapes are painted: each value, and whether they differ in it. */
+  protected readonly paint = computed(() => {
+    const shapes = this.selectedShapes();
+    const [first] = shapes;
+    if (!first) {
+      return null;
+    }
+    const mixed = (key: keyof ShapeStyle) => shapes.some((shape) => shape[key] !== first[key]);
+    return {
+      fill: first.fill,
+      fillMixed: mixed('fill'),
+      stroke: first.stroke,
+      strokeMixed: mixed('stroke'),
+      strokeWidth: first.strokeWidth,
+      strokeWidthMixed: mixed('strokeWidth'),
+      anyStroke: shapes.some((shape) => shape.stroke),
+    };
+  });
 
   /** The selected free-form shape's path, for the node toolbar, which is always there. */
   protected readonly freePath = computed(() => {
@@ -146,17 +177,17 @@ export class ShapeDesigner {
   /** The style and ratio of the shape selected last, which a new shape takes. */
   private readonly lastTemplate = signal<ShapeTemplate>(DEFAULT_TEMPLATE);
   protected readonly template = computed(() => {
-    const shape = this.selectedShape();
-    return shape ? templateOf(shape) : this.lastTemplate();
+    const shapes = this.selectedShapes();
+    const last = shapes[shapes.length - 1];
+    return last ? templateOf(last) : this.lastTemplate();
   });
 
   protected readonly minSize = computed(() => minArtboardSize(this.drawing()));
 
-  /** The selected shape's area in artboard pixels, for the readout under the artboard. */
+  /** The area the selected shapes cover in artboard pixels, for the readout under the artboard. */
   protected readonly pixels = computed(() => {
-    const shape = this.selectedShape();
     const size = this.size();
-    const rect = shape ? shapeArea(shape, size) : null;
+    const rect = selectionBounds(this.drawing(), this.selected());
     if (!rect) {
       return null;
     }
@@ -171,14 +202,18 @@ export class ShapeDesigner {
   protected readonly hint = computed(() => {
     const tool = this.tool();
     const shape = this.selectedShape();
+    const count = this.selectedShapes().length;
     if (tool === 'free') {
       return 'Click on the artboard to place the first node of a free-form shape.';
     }
     if (tool !== 'select') {
       return `Drag on the artboard to draw a ${kindLabel(tool).toLowerCase()}, or click to place one.`;
     }
+    if (count > 1) {
+      return 'Drag a selected shape to move them all. Shift-click a shape to add or remove it; fill and stroke changes apply to all.';
+    }
     if (!shape) {
-      return 'Pick a shape tool to draw, or click a shape to select it. Drag layers to reorder them.';
+      return 'Pick a shape tool to draw, or click a shape to select it. Shift-click or drag on the artboard to select several.';
     }
     if (shape.kind === 'free' && !shape.path.closed) {
       return 'Click to add nodes and drag while clicking to curve them; click the first node or press Enter to close the shape.';
@@ -186,29 +221,45 @@ export class ShapeDesigner {
     if (shape.kind === 'free') {
       return 'Drag nodes, handles or the shape itself, and right-click for more. Hold Alt to drag without snapping.';
     }
-    return 'Drag the shape to move it or a handle to resize it. Arrow keys move it; Shift and arrow keys resize it.';
+    return 'Drag the shape to move it or a handle to resize it; hold Alt to skip snapping. Arrow keys move it, with Shift they resize it.';
   });
 
   /** The drawing before a colour or width started changing, so the change is one undo step. */
   private pendingBefore: Drawing | null = null;
 
-  /** Selects a shape, or none. A free-form shape left with nothing to draw is removed. */
+  /** Selects one shape, or none. */
   select(id: string | null): void {
-    const leaving = this.selectedShape();
-    if (leaving && leaving.id !== id) {
-      this.lastTemplate.set(templateOf(leaving));
-      if (leaving.kind === 'free' && leaving.path.nodes.length < 2) {
-        this.discard(leaving.id);
+    this.setSelection(id === null ? [] : [id]);
+  }
+
+  /**
+   * Selects shapes, the one selected last at the end. A free-form shape that is left with nothing
+   * to draw is removed.
+   */
+  setSelection(ids: readonly string[]): void {
+    const current = this.selectedShapes();
+    const last = current[current.length - 1];
+    if (last && ids[ids.length - 1] !== last.id) {
+      this.lastTemplate.set(templateOf(last));
+    }
+    for (const shape of current) {
+      if (!ids.includes(shape.id) && shape.kind === 'free' && shape.path.nodes.length < 2) {
+        this.discard(shape.id);
       }
     }
-    this.selected.set(id);
+    this.selected.set(ids);
     this.selectedNode.set(null);
+  }
+
+  /** Selects every shape. */
+  selectAll(): void {
+    this.setSelection(this.drawing().shapes.map((shape) => shape.id));
   }
 
   /** Picks a tool. A shape tool clears the selection, so the next click draws. */
   setTool(tool: ShapeTool): void {
     if (tool !== 'select') {
-      this.select(null);
+      this.setSelection([]);
     }
     this.tool.set(tool);
   }
@@ -239,16 +290,23 @@ export class ShapeDesigner {
     }
   }
 
-  /** Changes the selected shape's colours or stroke width as one undoable step. */
+  /** Changes the selected shapes' colours or stroke width as one undoable step. */
   setStyle(style: Partial<ShapeStyle>): void {
     this.previewStyle(style);
     this.commit();
   }
 
+  /** Brings the selected shapes forward or to the front, or sends them backward or to the back. */
   arrange(arrange: Arrange): void {
-    const id = this.selected();
-    if (id) {
-      this.edit(arrangeShape(this.drawing(), id, arrange));
+    this.edit(arrangeShapes(this.drawing(), this.selected(), arrange));
+  }
+
+  /** Gives a shape a new name, as an undoable step. */
+  rename(id: string, name: string): void {
+    const shape = findShape(this.drawing(), id);
+    const trimmed = name.trim();
+    if (shape && trimmed && trimmed !== shape.name) {
+      this.edit(updateShape(this.drawing(), id, { name: trimmed }));
     }
   }
 
@@ -257,24 +315,21 @@ export class ShapeDesigner {
     this.edit(moveShapeTo(this.drawing(), id, index));
   }
 
+  /** Copies the selected shapes, each just above its original, and selects the copies. */
   duplicate(): void {
-    const id = this.selected();
-    if (!id) {
-      return;
-    }
-    const result = duplicateShape(this.drawing(), id);
-    if (result.id) {
+    const result = duplicateShapes(this.drawing(), this.selected());
+    if (result.ids.length) {
       this.edit(result.drawing);
-      this.select(result.id);
+      this.setSelection(result.ids);
     }
   }
 
   deleteSelected(): void {
-    const id = this.selected();
-    if (id) {
-      this.selected.set(null);
+    const ids = this.selected();
+    if (ids.length) {
+      this.selected.set([]);
       this.selectedNode.set(null);
-      this.edit(removeShape(this.drawing(), id));
+      this.edit(removeShapes(this.drawing(), ids));
     }
   }
 
@@ -288,7 +343,7 @@ export class ShapeDesigner {
 
   /** Replaces the whole drawing, such as one read from a file, as one undoable step. */
   setDrawing(drawing: Drawing): void {
-    this.select(null);
+    this.setSelection([]);
     this.tool.set('select');
     this.edit(drawing);
   }
@@ -314,9 +369,9 @@ export class ShapeDesigner {
   }
 
   protected previewStyle(style: Partial<ShapeStyle>): void {
-    const id = this.selected();
-    if (id) {
-      this.preview(updateShape(this.drawing(), id, style));
+    const ids = this.selected();
+    if (ids.length) {
+      this.preview(updateShapes(this.drawing(), ids, style));
     }
   }
 
@@ -344,7 +399,7 @@ export class ShapeDesigner {
   }
 
   protected setPath(path: FreePath): void {
-    const id = this.selected();
+    const id = this.selectedShape()?.id;
     if (id) {
       this.drawing.update((d) => updateShape(d, id, { path }));
     }
@@ -352,7 +407,7 @@ export class ShapeDesigner {
 
   /** The node toolbar reports the path as it was before an edit; the drawing before it follows. */
   protected recordPathEdit(before: FreePath): void {
-    const id = this.selected();
+    const id = this.selectedShape()?.id;
     if (id) {
       this.record(updateShape(this.drawing(), id, { path: before }));
     }
@@ -371,7 +426,7 @@ export class ShapeDesigner {
     }
   }
 
-  /** Ctrl or Cmd with a key: history, duplicating and the stacking order. */
+  /** Ctrl or Cmd with a key: history, duplicating, selecting all and the stacking order. */
   private modShortcut(event: KeyboardEvent, key: string): (() => void) | null {
     if (key === 'z') {
       return event.shiftKey ? () => this.redo() : () => this.undo();
@@ -381,6 +436,9 @@ export class ShapeDesigner {
     }
     if (key === 'd') {
       return () => this.duplicate();
+    }
+    if (key === 'a') {
+      return () => this.selectAll();
     }
     // By key position as well, for layouts where [ and ] need another modifier.
     if (key === ']' || key === '}' || event.code === 'BracketRight') {
@@ -398,12 +456,12 @@ export class ShapeDesigner {
       return null;
     }
     if (key === 'delete' || key === 'backspace') {
-      return this.selected() ? () => this.deleteSelected() : null;
+      return this.selected().length ? () => this.deleteSelected() : null;
     }
     if (key === 'escape') {
       return () => {
         this.tool.set('select');
-        this.select(null);
+        this.setSelection([]);
       };
     }
     const tool = TOOLS.find((t) => t.key.toLowerCase() === key);
@@ -453,10 +511,13 @@ export class ShapeDesigner {
     }
   }
 
-  /** After an undo or redo, the selected shape may no longer be there. */
+  /** After an undo or redo, selected shapes may no longer be there. */
   private dropMissingSelection(): void {
-    if (this.selected() && !this.selectedShape()) {
-      this.selected.set(null);
+    const drawing = this.drawing();
+    const ids = this.selected();
+    const kept = ids.filter((id) => findShape(drawing, id));
+    if (kept.length !== ids.length) {
+      this.selected.set(kept);
       this.selectedNode.set(null);
     }
   }

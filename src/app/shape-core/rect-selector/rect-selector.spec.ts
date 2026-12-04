@@ -133,3 +133,89 @@ describe('RectSelector as an overlay', () => {
     expect(fixture.componentInstance.rect()).toEqual({ x: 20, y: 15, width: 40, height: 40 });
   });
 });
+
+@Component({
+  imports: [RectSelector],
+  template: `
+    <div (pointerdown)="passed = passed + 1">
+      <app-rect-selector [snap]="snap()" [snapLines]="{ xs: [75], ys: [] }" [(rect)]="rect" />
+    </div>
+  `,
+})
+class SnapHost {
+  readonly rect = signal<Rect>({ x: 10, y: 10, width: 40, height: 40 });
+  readonly snap = signal(true);
+  passed = 0;
+}
+
+describe('RectSelector snapping', () => {
+  let fixture: ComponentFixture<SnapHost>;
+  let host: SnapHost;
+  let element: HTMLElement;
+
+  /** A pointer event at a position in percent of the 200×100 px stage; 8 px is 4% across. */
+  function pointer(target: Element, type: string, x: number, y: number, init: MouseEventInit = {}) {
+    target.dispatchEvent(
+      new MouseEvent(type, { bubbles: true, button: 0, clientX: x * 2, clientY: y, ...init }),
+    );
+  }
+
+  const stage = () => element.querySelector('.stage') as HTMLElement;
+  const selection = () => element.querySelector('.selection') as HTMLElement;
+
+  beforeEach(async () => {
+    fixture = TestBed.createComponent(SnapHost);
+    host = fixture.componentInstance;
+    element = fixture.nativeElement;
+    await fixture.whenStable();
+    stage().getBoundingClientRect = () => ({ left: 0, top: 0, width: 200, height: 100 }) as DOMRect;
+  });
+
+  it('lines a moved rectangle up with a nearby line and shows the guide', async () => {
+    pointer(selection(), 'pointerdown', 20, 20);
+    pointer(stage(), 'pointermove', 43.5, 20);
+    await fixture.whenStable();
+
+    // Its right edge, at 73.5, snaps to 75.
+    expect(host.rect().x).toBe(35);
+    expect(element.querySelector('.guide')?.getAttribute('x1')).toBe('75');
+
+    pointer(stage(), 'pointerup', 43.5, 20);
+    await fixture.whenStable();
+    expect(element.querySelector('.guide')).toBeNull();
+  });
+
+  it('snaps a dragged corner', () => {
+    pointer(element.querySelector('[data-handle="se"]')!, 'pointerdown', 50, 50);
+    pointer(stage(), 'pointermove', 73, 50);
+    pointer(stage(), 'pointerup', 73, 50);
+
+    expect(host.rect()).toEqual({ x: 10, y: 10, width: 65, height: 40 });
+  });
+
+  it("doesn't snap with Alt held, or with snapping off", async () => {
+    pointer(selection(), 'pointerdown', 20, 20);
+    pointer(stage(), 'pointermove', 43.5, 20, { altKey: true });
+    pointer(stage(), 'pointerup', 43.5, 20);
+    expect(host.rect().x).toBe(33.5);
+
+    host.snap.set(false);
+    host.rect.set({ x: 10, y: 10, width: 40, height: 40 });
+    await fixture.whenStable();
+    pointer(selection(), 'pointerdown', 20, 20);
+    pointer(stage(), 'pointermove', 43.5, 20);
+    pointer(stage(), 'pointerup', 43.5, 20);
+    expect(host.rect().x).toBe(33.5);
+  });
+
+  it('leaves a press with Shift, Ctrl or Cmd to the page', () => {
+    for (const init of [{ shiftKey: true }, { ctrlKey: true }, { metaKey: true }]) {
+      pointer(selection(), 'pointerdown', 20, 20, init);
+      pointer(stage(), 'pointermove', 30, 30, init);
+      pointer(stage(), 'pointerup', 30, 30, init);
+    }
+
+    expect(host.rect()).toEqual({ x: 10, y: 10, width: 40, height: 40 });
+    expect(host.passed).toBe(3);
+  });
+});

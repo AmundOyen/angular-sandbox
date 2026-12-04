@@ -60,6 +60,25 @@
     }
   }
 
+  // Several colours: a quartered swatch, so it reads as "more than one".
+  &.mixed {
+    background: conic-gradient(
+      var(--mat-sys-primary) 0 25%,
+      var(--mat-sys-tertiary) 0 50%,
+      var(--mat-sys-secondary) 0 75%,
+      var(--mat-sys-error) 0
+    );
+    background-clip: content-box;
+
+    &::-webkit-color-swatch {
+      visibility: hidden;
+    }
+
+    &::-moz-color-swatch {
+      visibility: hidden;
+    }
+  }
+
   &:focus-visible {
     outline: 2px solid var(--mat-sys-primary);
     outline-offset: 1px;

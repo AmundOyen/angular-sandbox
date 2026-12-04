@@ -5,8 +5,9 @@
     #picker
     class="swatch"
     type="color"
-    [class.none]="!value()"
-    [value]="value() ?? lastColor()"
+    [class.none]="!hasColor()"
+    [class.mixed]="mixed()"
+    [value]="(mixed() ? null : value()) ?? lastColor()"
     [attr.aria-label]="label() + ' colour'"
     (input)="onPick(picker)"
     (change)="changed.emit()"
@@ -18,20 +19,20 @@
     spellcheck="false"
     autocomplete="off"
     maxlength="7"
-    placeholder="None"
+    [placeholder]="mixed() ? 'Mixed' : 'None'"
     [id]="hexId"
     [attr.aria-label]="label() + ' hex code'"
-    [value]="value() ?? ''"
+    [value]="mixed() ? '' : (value() ?? '')"
     (change)="onHexChange(hex)"
   />
   <button
     mat-icon-button
     class="none-toggle"
     [attr.aria-label]="'No ' + label().toLowerCase()"
-    [attr.aria-pressed]="!value()"
-    [matTooltip]="value() ? 'No ' + label().toLowerCase() : 'Use a colour'"
+    [attr.aria-pressed]="!hasColor()"
+    [matTooltip]="hasColor() ? 'No ' + label().toLowerCase() : 'Use a colour'"
     (click)="toggleNone()"
   >
-    <mat-icon>{{ value() ? 'format_color_reset' : 'format_color_fill' }}</mat-icon>
+    <mat-icon>{{ hasColor() ? 'format_color_reset' : 'format_color_fill' }}</mat-icon>
   </button>
 </div>

@@ -205,6 +205,12 @@ img {
     stroke: var(--mat-sys-primary);
   }
 
+  // Over a drawing, often white, the image's pale guides wouldn't show.
+  .guide {
+    stroke: var(--mat-sys-tertiary);
+    stroke-dasharray: 4 3;
+  }
+
   .node {
     border-color: var(--mat-sys-primary);
 

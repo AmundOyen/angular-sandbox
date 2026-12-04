@@ -12,13 +12,16 @@ export type {
 } from './drawing';
 export {
   arrangeShape,
+  arrangeShapes,
   contentBounds,
   DEFAULT_TEMPLATE,
   drawingToSvg,
   EMPTY_DRAWING,
   EMPTY_HISTORY,
   MAX_ARTBOARD_SIZE,
+  moveShapes,
   resizeArtboard,
+  selectionBounds,
 } from './drawing';
 export type { DrawingFile, ShapeFile } from './drawing-json';
 export { drawingFromJson, DrawingJsonError, drawingToJson } from './drawing-json';

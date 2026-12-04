@@ -33,9 +33,13 @@
     </button>
   </div>
 
-  @if (free()) {
-    <mat-slide-toggle [checked]="snap()" (change)="snap.set($event.checked)">Snap</mat-slide-toggle>
-  }
+  <mat-slide-toggle
+    matTooltip="Line shapes up with each other and the artboard; hold Alt to skip"
+    [checked]="snap()"
+    (change)="snap.set($event.checked)"
+  >
+    Snap
+  </mat-slide-toggle>
 </div>
 
 <div class="workspace">
@@ -58,7 +62,7 @@
       [drawing]="drawing()"
       (drawingChange)="drawing.set($event)"
       [selected]="selected()"
-      (selectedChange)="select($event)"
+      (selectedChange)="setSelection($event)"
       [(selectedNode)]="selectedNode"
       [(tool)]="tool"
       [template]="template()"
@@ -71,7 +75,12 @@
     />
 
     <p class="readout" aria-live="polite">
-      @if (selectedShape(); as shape) {
+      @if (selectedShapes().length > 1) {
+        @if (pixels(); as px) {
+          {{ selectedShapes().length }} shapes selected: x {{ px.x }}, y {{ px.y }} ·
+          {{ px.width }} × {{ px.height }} px
+        }
+      } @else if (selectedShape(); as shape) {
         @if (pixels(); as px) {
           {{ shape.name }}: x {{ px.x }}, y {{ px.y }} · {{ px.width }} × {{ px.height }} px{{
             shape.kind === 'free' ? ' · ' + shape.path.nodes.length + ' nodes' : ''
@@ -92,82 +101,88 @@
       [size]="size()"
       [background]="drawing().background"
       [selected]="selected()"
-      (selectedChange)="select($event)"
+      (selectedChange)="setSelection($event)"
       (moveTo)="moveTo($event.id, $event.index)"
       (arrange)="arrange($event)"
       (duplicate)="duplicate()"
       (delete)="deleteSelected()"
+      (rename)="rename($event.id, $event.name)"
     />
 
     <section class="properties" aria-labelledby="properties-heading">
-      @if (selectedShape(); as shape) {
-        <h3 id="properties-heading" class="properties-title">{{ shape.name }}</h3>
+      @if (paint(); as paint) {
+        @let title = selectedShape()?.name ?? selectedShapes().length + ' shapes';
+        <h3 id="properties-heading" class="properties-title">{{ title }}</h3>
 
-        <mat-button-toggle-group
-          class="full-width"
-          aria-label="Shape"
-          [value]="shape.kind"
-          (change)="setKind($event.value)"
-        >
-          @for (option of shapeOptions; track option.id) {
-            <mat-button-toggle
-              [value]="option.id"
-              [aria-label]="option.label"
-              [matTooltip]="option.label"
-            >
-              <mat-icon>{{ option.icon }}</mat-icon>
-            </mat-button-toggle>
-          }
-        </mat-button-toggle-group>
-
-        @if (shape.kind !== 'free') {
+        @if (selectedShape(); as shape) {
           <mat-button-toggle-group
-            class="full-width ratios"
-            aria-label="Aspect ratio"
-            hideSingleSelectionIndicator
-            [value]="shape.ratio.id"
-            (change)="setRatio($event.value)"
+            class="full-width"
+            aria-label="Shape"
+            [value]="shape.kind"
+            (change)="setKind($event.value)"
           >
-            @for (preset of ratioPresets; track preset.id) {
-              <mat-button-toggle [value]="preset.id">{{ preset.label }}</mat-button-toggle>
+            @for (option of shapeOptions; track option.id) {
+              <mat-button-toggle
+                [value]="option.id"
+                [aria-label]="option.label"
+                [matTooltip]="option.label"
+              >
+                <mat-icon>{{ option.icon }}</mat-icon>
+              </mat-button-toggle>
             }
           </mat-button-toggle-group>
 
-          @if (orientable()) {
+          @if (shape.kind !== 'free') {
             <mat-button-toggle-group
-              class="full-width"
-              aria-label="Orientation"
-              [value]="shape.orientation"
-              (change)="setOrientation($event.value)"
+              class="full-width ratios"
+              aria-label="Aspect ratio"
+              hideSingleSelectionIndicator
+              [value]="shape.ratio.id"
+              (change)="setRatio($event.value)"
             >
-              @for (orientation of orientationOptions; track orientation.id) {
-                <mat-button-toggle [value]="orientation.id">
-                  <mat-icon>{{ orientation.icon }}</mat-icon>
-                  {{ orientation.label }}
-                </mat-button-toggle>
+              @for (preset of ratioPresets; track preset.id) {
+                <mat-button-toggle [value]="preset.id">{{ preset.label }}</mat-button-toggle>
               }
             </mat-button-toggle-group>
+
+            @if (orientable()) {
+              <mat-button-toggle-group
+                class="full-width"
+                aria-label="Orientation"
+                [value]="shape.orientation"
+                (change)="setOrientation($event.value)"
+              >
+                @for (orientation of orientationOptions; track orientation.id) {
+                  <mat-button-toggle [value]="orientation.id">
+                    <mat-icon>{{ orientation.icon }}</mat-icon>
+                    {{ orientation.label }}
+                  </mat-button-toggle>
+                }
+              </mat-button-toggle-group>
+            }
           }
         }
 
         <app-color-field
           label="Fill"
-          [value]="shape.fill"
+          [value]="paint.fill"
+          [mixed]="paint.fillMixed"
           (changing)="previewStyle({ fill: $event })"
           (changed)="commit()"
         />
         <app-color-field
           label="Stroke"
-          [value]="shape.stroke"
+          [value]="paint.stroke"
+          [mixed]="paint.strokeMixed"
           (changing)="previewStyle({ stroke: $event })"
           (changed)="commit()"
         />
         <app-slider-field
-          label="Stroke width"
-          [value]="shape.strokeWidth"
+          [label]="paint.strokeWidthMixed ? 'Stroke width (mixed)' : 'Stroke width'"
+          [value]="paint.strokeWidth"
           [min]="1"
           [max]="maxStrokeWidth"
-          [disabled]="!shape.stroke"
+          [disabled]="!paint.anyStroke"
           (changing)="previewStyle({ strokeWidth: $event })"
           (changed)="commit()"
         />

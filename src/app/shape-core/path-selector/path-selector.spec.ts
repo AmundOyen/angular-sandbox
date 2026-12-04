@@ -1,6 +1,6 @@
 import { Component, signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { EMPTY_PATH, FreePath, pathFromRect } from '../free-path';
+import { addNode, closePath, EMPTY_PATH, FreePath, pathFromRect } from '../free-path';
 import { PathSelector } from './path-selector';
 
 @Component({
@@ -351,5 +351,82 @@ describe('PathSelector as an overlay', () => {
     expect(element.querySelector('.shade-layer')).toBeNull();
     // The closed shape can still be dragged by its inside.
     expect(element.querySelector('.fill')).toBeTruthy();
+  });
+});
+
+@Component({
+  imports: [PathSelector],
+  template: `
+    <div (pointerdown)="passed = passed + 1">
+      <app-path-selector [snapLines]="{ xs: [75], ys: [] }" [(path)]="path" />
+    </div>
+  `,
+})
+class SnapHost {
+  /** A triangle from 10 to 40 across. */
+  readonly path = signal<FreePath>(
+    closePath(
+      [
+        { x: 10, y: 10 },
+        { x: 40, y: 10 },
+        { x: 25, y: 40 },
+      ].reduce(addNode, EMPTY_PATH),
+    ),
+  );
+  passed = 0;
+}
+
+describe('PathSelector snapping to extra lines', () => {
+  let fixture: ComponentFixture<SnapHost>;
+  let host: SnapHost;
+  let element: HTMLElement;
+
+  /** A pointer event at a position in percent of the 200×100 px stage; 8 px is 4% across. */
+  function pointer(target: Element, type: string, x: number, y: number, init: MouseEventInit = {}) {
+    target.dispatchEvent(
+      new MouseEvent(type, { bubbles: true, button: 0, clientX: x * 2, clientY: y, ...init }),
+    );
+  }
+
+  const stage = () => element.querySelector('.stage') as HTMLElement;
+  const xs = () => host.path().nodes.map((n) => n.x);
+
+  beforeEach(async () => {
+    fixture = TestBed.createComponent(SnapHost);
+    host = fixture.componentInstance;
+    element = fixture.nativeElement;
+    await fixture.whenStable();
+    stage().getBoundingClientRect = () => ({ left: 0, top: 0, width: 200, height: 100 }) as DOMRect;
+  });
+
+  it('snaps a dragged node to them', () => {
+    const node = element.querySelector('.node[data-node="1"]')!;
+    pointer(node, 'pointerdown', 40, 10);
+    pointer(stage(), 'pointermove', 73, 22);
+    pointer(stage(), 'pointerup', 73, 22);
+
+    expect(host.path().nodes[1]).toEqual(expect.objectContaining({ x: 75, y: 22 }));
+  });
+
+  it('lines up the edges of a moved shape with them', async () => {
+    const fill = element.querySelector('.fill')!;
+    pointer(fill, 'pointerdown', 25, 20);
+    pointer(stage(), 'pointermove', 58, 20);
+    await fixture.whenStable();
+
+    // Its right edge, at 73, snaps to 75.
+    expect(xs().map((x) => +x.toFixed(6))).toEqual([45, 75, 60]);
+    expect(element.querySelector('.guide')?.getAttribute('x1')).toBe('75');
+    pointer(stage(), 'pointerup', 58, 20);
+  });
+
+  it('leaves a press on the shape with Shift, Ctrl or Cmd to the page', () => {
+    const fill = element.querySelector('.fill')!;
+    pointer(fill, 'pointerdown', 25, 20, { shiftKey: true });
+    pointer(stage(), 'pointermove', 52, 20);
+    pointer(stage(), 'pointerup', 52, 20);
+
+    expect(xs()).toEqual([10, 40, 25]);
+    expect(host.passed).toBe(1);
   });
 });

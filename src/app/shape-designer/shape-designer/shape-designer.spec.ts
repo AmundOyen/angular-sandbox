@@ -43,7 +43,7 @@ const START: Drawing = {
 class Host {
   readonly drawing = signal(START);
   readonly history = signal<DrawingHistory>(EMPTY_HISTORY);
-  readonly selected = signal<string | null>(null);
+  readonly selected = signal<readonly string[]>([]);
 }
 
 describe('ShapeDesigner', () => {
@@ -232,13 +232,13 @@ describe('ShapeDesigner', () => {
       expect(host.drawing().shapes).toHaveLength(3);
       const copy = host.drawing().shapes[1];
       expect(copy.name).toBe('Rectangle 1 copy');
-      expect(host.selected()).toBe(copy.id);
+      expect(host.selected()).toEqual([copy.id]);
     });
 
     it('deletes it with Delete, and brings it back with Ctrl+Z', async () => {
       await press('Delete');
       expect(ids()).toEqual(['b']);
-      expect(host.selected()).toBeNull();
+      expect(host.selected()).toEqual([]);
 
       await press('z', { ctrlKey: true });
       expect(ids()).toEqual(['a', 'b']);
@@ -261,7 +261,7 @@ describe('ShapeDesigner', () => {
 
     it('drops the selection with Escape', async () => {
       await press('Escape');
-      expect(host.selected()).toBeNull();
+      expect(host.selected()).toEqual([]);
       expect(query('.properties-title').textContent).toBe('Artboard');
     });
 
@@ -274,19 +274,126 @@ describe('ShapeDesigner', () => {
 
       await press('Escape', {}, node);
       expect(query('.node-tools').classList).toContain('hidden');
-      expect(host.selected()).toBe('a');
+      expect(host.selected()).toEqual(['a']);
 
       await press('Escape', {}, query('app-path-selector'));
-      expect(host.selected()).toBeNull();
+      expect(host.selected()).toEqual([]);
     });
 
     it('drops the selection when undo takes the shape away', async () => {
       await press('d', { ctrlKey: true });
-      expect(host.selected()).not.toBe('a');
+      expect(host.selected()).not.toEqual(['a']);
 
       designer.undo();
-      expect(host.selected()).toBeNull();
+      expect(host.selected()).toEqual([]);
     });
+  });
+
+  describe('with several shapes selected', () => {
+    beforeEach(async () => {
+      host.drawing.set({
+        ...START,
+        shapes: [START.shapes[0], { ...START.shapes[1], fill: '#00ff00', strokeWidth: 6 }],
+      });
+      designer.setSelection(['a', 'b']);
+      await fixture.whenStable();
+    });
+
+    const strokeWidthLabel = () => query('.properties app-slider-field').textContent;
+
+    it('shows what they share, and that the rest is mixed', () => {
+      expect(query('.properties-title').textContent).toBe('2 shapes');
+      expect(query('.readout').textContent).toContain(
+        '2 shapes selected: x 80, y 60 · 480 × 360 px',
+      );
+      expect(query<HTMLInputElement>('input[aria-label="Fill hex code"]').placeholder).toBe(
+        'Mixed',
+      );
+      expect(query<HTMLInputElement>('input[aria-label="Stroke hex code"]').value).toBe(
+        DEFAULT_TEMPLATE.stroke!,
+      );
+      expect(strokeWidthLabel()).toContain('Stroke width (mixed)');
+      // Kinds and ratios are set one shape at a time.
+      expect(query('[aria-label="Shape"]')).toBeNull();
+      expect(query('.ratios')).toBeNull();
+      expect(element.querySelector('app-rect-selector')).toBeNull();
+    });
+
+    it('restyles them all as one step', async () => {
+      await enterColor('Fill', '#0000ff');
+
+      expect(host.drawing().shapes.map((s) => s.fill)).toEqual(['#0000ff', '#0000ff']);
+      expect(host.history().undo).toHaveLength(1);
+      expect(query<HTMLInputElement>('input[aria-label="Fill hex code"]').value).toBe('#0000ff');
+
+      designer.undo();
+      expect(find('b')!.fill).toBe('#00ff00');
+    });
+
+    it('duplicates them all with Ctrl+D and selects the copies', async () => {
+      await press('d', { ctrlKey: true });
+
+      expect(host.drawing().shapes.map((s) => s.name)).toEqual([
+        'Rectangle 1',
+        'Rectangle 1 copy',
+        'Rectangle 2',
+        'Rectangle 2 copy',
+      ]);
+      expect(host.selected()).toEqual([host.drawing().shapes[1].id, host.drawing().shapes[3].id]);
+      expect(host.history().undo).toHaveLength(1);
+    });
+
+    it('deletes them all with Delete, as one step', async () => {
+      await press('Delete');
+      expect(ids()).toEqual([]);
+      expect(host.selected()).toEqual([]);
+
+      designer.undo();
+      expect(ids()).toEqual(['a', 'b']);
+    });
+
+    it('drops the whole selection with Escape', async () => {
+      await press('Escape');
+      expect(host.selected()).toEqual([]);
+    });
+  });
+
+  it('selects every shape with Ctrl+A', async () => {
+    await press('a', { ctrlKey: true });
+
+    expect(host.selected()).toEqual(['a', 'b']);
+    expect(query('.properties-title').textContent).toBe('2 shapes');
+  });
+
+  it('renames a shape from its layer, undoably', async () => {
+    await select('a');
+    const layer = [...element.querySelectorAll('.layer-button')].find((b) =>
+      b.textContent?.includes('Rectangle 1'),
+    )!;
+    layer.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+    await fixture.whenStable();
+
+    const field = query<HTMLInputElement>('.layer-rename');
+    field.value = 'Base';
+    field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    await fixture.whenStable();
+
+    expect(find('a')!.name).toBe('Base');
+    expect(query('.properties-title').textContent).toBe('Base');
+    expect(host.history().undo).toEqual([START]);
+
+    designer.undo();
+    expect(find('a')!.name).toBe('Rectangle 1');
+  });
+
+  it('turns snapping off and on with its switch', async () => {
+    const snap = query('mat-slide-toggle button');
+    expect(snap.getAttribute('aria-checked')).toBe('true');
+
+    snap.click();
+    await fixture.whenStable();
+    expect(designer.snap()).toBe(false);
+    expect(snap.getAttribute('aria-checked')).toBe('false');
   });
 
   describe('tools', () => {
@@ -294,7 +401,7 @@ describe('ShapeDesigner', () => {
       await select('a');
       await press('r');
       expect(designer.tool()).toBe('rect');
-      expect(host.selected()).toBeNull();
+      expect(host.selected()).toEqual([]);
       expect(query('.hint').textContent).toContain('Drag on the artboard to draw a rectangle');
 
       await press('o');
@@ -323,7 +430,7 @@ describe('ShapeDesigner', () => {
 
       const created = host.drawing().shapes[2];
       expect(created.fill).toBe('#ff0000');
-      expect(host.selected()).toBe(created.id);
+      expect(host.selected()).toEqual([created.id]);
       expect(query('.properties-title').textContent).toBe('Rectangle 3');
     });
 
@@ -351,7 +458,7 @@ describe('ShapeDesigner', () => {
     await fixture.whenStable();
 
     expect(host.drawing()).toBe(EMPTY_DRAWING);
-    expect(host.selected()).toBeNull();
+    expect(host.selected()).toEqual([]);
     expect(query('.layers-empty, .empty')).toBeTruthy();
 
     designer.undo();

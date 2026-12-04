@@ -1,4 +1,4 @@
-import { Component, input, output, signal } from '@angular/core';
+import { Component, computed, input, output, signal } from '@angular/core';
 import { MatButtonModule } from '@angular/material/button';
 import { MatIconModule } from '@angular/material/icon';
 import { MatTooltipModule } from '@angular/material/tooltip';
@@ -21,6 +21,9 @@ export function parseHexColor(text: string): string | null {
  * `changing` fires as the picker moves, so the drawing can follow; `changed` fires once when a
  * colour is committed (the picker closes, the hex code is entered, or "None" is toggled), to
  * record the edit as one undo step. Turning "None" off brings back the colour used before.
+ *
+ * With `mixed`, the shapes it edits have different colours: it shows "Mixed" instead of one,
+ * and whatever is picked, including none, applies to all of them.
  */
 @Component({
   selector: 'app-color-field',
@@ -32,6 +35,8 @@ export class ColorField {
   readonly label = input.required<string>();
   /** A `#rrggbb` colour, or null for none. */
   readonly value = input.required<string | null>();
+  /** The colour differs between the things it edits; `value` is then ignored. */
+  readonly mixed = input(false);
 
   readonly changing = output<string | null>();
   readonly changed = output<void>();
@@ -50,21 +55,24 @@ export class ColorField {
 
   protected onHexChange(field: HTMLInputElement): void {
     const color = parseHexColor(field.value);
-    if (color && color !== this.value()) {
+    if (color && (this.mixed() || color !== this.value())) {
       this.lastColor.set(color);
       this.changing.emit(color);
       this.changed.emit();
     }
     // Show the colour actually used, e.g. after typing something that isn't one.
-    field.value = this.value() ?? '';
+    field.value = this.mixed() ? '' : (this.value() ?? '');
   }
+
+  /** A colour is shown, or several: the toggle turns them off. */
+  protected readonly hasColor = computed(() => this.mixed() || !!this.value());
 
   protected toggleNone(): void {
     const value = this.value();
-    if (value) {
+    if (value && !this.mixed()) {
       this.lastColor.set(value);
     }
-    this.changing.emit(value ? null : this.lastColor());
+    this.changing.emit(this.hasColor() ? null : this.lastColor());
     this.changed.emit();
   }
 }

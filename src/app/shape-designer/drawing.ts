@@ -13,9 +13,11 @@ import {
   RATIO_PRESETS,
   RatioPreset,
   Rect,
+  rectLines,
   SHAPE_OPTIONS,
   ShapeKind,
   Size,
+  SnapTargets,
   svgPathData,
   toPercentRatio,
   translatePath,
@@ -176,8 +178,26 @@ export function updateShape(drawing: Drawing, id: string, change: Partial<Shape>
   };
 }
 
+/** Makes the same change to several shapes, such as a new fill. */
+export function updateShapes(
+  drawing: Drawing,
+  ids: readonly string[],
+  change: Partial<Shape>,
+): Drawing {
+  const set = new Set(ids);
+  return {
+    ...drawing,
+    shapes: drawing.shapes.map((shape) => (set.has(shape.id) ? { ...shape, ...change } : shape)),
+  };
+}
+
 export function removeShape(drawing: Drawing, id: string): Drawing {
-  return { ...drawing, shapes: drawing.shapes.filter((shape) => shape.id !== id) };
+  return removeShapes(drawing, [id]);
+}
+
+export function removeShapes(drawing: Drawing, ids: readonly string[]): Drawing {
+  const set = new Set(ids);
+  return { ...drawing, shapes: drawing.shapes.filter((shape) => !set.has(shape.id)) };
 }
 
 /**
@@ -200,6 +220,25 @@ export function duplicateShape(drawing: Drawing, id: string): { drawing: Drawing
   return { drawing: { ...drawing, shapes }, id: copy.id };
 }
 
+/**
+ * Copies of several shapes, each just above its original, and their ids in the same order as
+ * `ids`. Unknown ids are skipped.
+ */
+export function duplicateShapes(
+  drawing: Drawing,
+  ids: readonly string[],
+): { drawing: Drawing; ids: string[] } {
+  const copies: string[] = [];
+  for (const id of ids) {
+    const result = duplicateShape(drawing, id);
+    drawing = result.drawing;
+    if (result.id) {
+      copies.push(result.id);
+    }
+  }
+  return { drawing, ids: copies };
+}
+
 /** Moves a shape to a place in the painting order, 0 being the bottom. */
 export function moveShapeTo(drawing: Drawing, id: string, index: number): Drawing {
   const from = drawing.shapes.findIndex((shape) => shape.id === id);
@@ -217,17 +256,42 @@ export type Arrange = 'front' | 'forward' | 'backward' | 'back';
 
 /** Brings a shape forward or to the front, or sends it backward or to the back. */
 export function arrangeShape(drawing: Drawing, id: string, arrange: Arrange): Drawing {
-  const index = drawing.shapes.findIndex((shape) => shape.id === id);
-  if (index === -1) {
-    return drawing;
+  return arrangeShapes(drawing, [id], arrange);
+}
+
+/**
+ * Brings shapes forward or to the front, or sends them backward or to the back, keeping their
+ * order among themselves. Forward, each moves above the next shape that isn't being moved;
+ * shapes already at the top stay. Returns the same drawing if nothing can move.
+ */
+export function arrangeShapes(drawing: Drawing, ids: readonly string[], arrange: Arrange): Drawing {
+  const set = new Set(ids);
+  const moving = (shape: Shape) => set.has(shape.id);
+  let shapes = [...drawing.shapes];
+  switch (arrange) {
+    case 'front':
+      shapes = [...shapes.filter((s) => !moving(s)), ...shapes.filter(moving)];
+      break;
+    case 'back':
+      shapes = [...shapes.filter(moving), ...shapes.filter((s) => !moving(s))];
+      break;
+    case 'forward':
+      // From the top down, so a run of moving shapes moves up together.
+      for (let i = shapes.length - 2; i >= 0; i--) {
+        if (moving(shapes[i]) && !moving(shapes[i + 1])) {
+          [shapes[i], shapes[i + 1]] = [shapes[i + 1], shapes[i]];
+        }
+      }
+      break;
+    case 'backward':
+      for (let i = 1; i < shapes.length; i++) {
+        if (moving(shapes[i]) && !moving(shapes[i - 1])) {
+          [shapes[i], shapes[i - 1]] = [shapes[i - 1], shapes[i]];
+        }
+      }
+      break;
   }
-  const target = {
-    front: drawing.shapes.length - 1,
-    forward: index + 1,
-    backward: index - 1,
-    back: 0,
-  }[arrange];
-  return moveShapeTo(drawing, id, target);
+  return shapes.every((shape, i) => shape === drawing.shapes[i]) ? drawing : { ...drawing, shapes };
 }
 
 /** Moves a shape by a delta in percent, as far as it can go inside the artboard. */
@@ -235,6 +299,44 @@ export function moveShapeBy(shape: Shape, dx: number, dy: number): Shape {
   return shape.kind === 'free'
     ? { ...shape, path: translatePath(shape.path, dx, dy) }
     : { ...shape, rect: moveRect(shape.rect, dx, dy) };
+}
+
+/** The x and y a shape is moved by: its rectangle, or its nodes, which must stay inside. */
+function movedExtent(shape: Shape): { xs: number[]; ys: number[] } {
+  if (shape.kind === 'free') {
+    return { xs: shape.path.nodes.map((n) => n.x), ys: shape.path.nodes.map((n) => n.y) };
+  }
+  const { x, y, width, height } = shape.rect;
+  return { xs: [x, x + width], ys: [y, y + height] };
+}
+
+/**
+ * Moves several shapes together by a delta in percent, as far as they can all go inside the
+ * artboard, so they keep their places relative to each other. Returns the same drawing if they
+ * can't move that way.
+ */
+export function moveShapes(
+  drawing: Drawing,
+  ids: readonly string[],
+  dx: number,
+  dy: number,
+): Drawing {
+  const set = new Set(ids);
+  const extents = drawing.shapes.filter((shape) => set.has(shape.id)).map(movedExtent);
+  const xs = extents.flatMap((e) => e.xs);
+  const ys = extents.flatMap((e) => e.ys);
+  if (xs.length === 0) {
+    return drawing;
+  }
+  const x = clamp(dx, -Math.min(...xs), 100 - Math.max(...xs));
+  const y = clamp(dy, -Math.min(...ys), 100 - Math.max(...ys));
+  if (x === 0 && y === 0) {
+    return drawing;
+  }
+  return {
+    ...drawing,
+    shapes: drawing.shapes.map((shape) => (set.has(shape.id) ? moveShapeBy(shape, x, y) : shape)),
+  };
 }
 
 /** The shape's ratio, expressed as percent width / percent height for an artboard of this size. */
@@ -251,6 +353,53 @@ export function percentRatio(
 /** The area the shape covers: its rectangle, or the box around a free-form shape. */
 export function shapeArea(shape: Shape, size: Size): Rect | null {
   return shape.kind === 'free' ? pathBounds(shape.path, size) : shape.rect;
+}
+
+/** The box around several shapes, in percent of the artboard, or null if none has an area. */
+export function selectionBounds(drawing: Drawing, ids: readonly string[]): Rect | null {
+  const size = artboardSize(drawing);
+  const set = new Set(ids);
+  const areas = drawing.shapes
+    .filter((shape) => set.has(shape.id))
+    .map((shape) => shapeArea(shape, size))
+    .filter((area): area is Rect => area !== null);
+  if (areas.length === 0) {
+    return null;
+  }
+  const left = Math.min(...areas.map((a) => a.x));
+  const top = Math.min(...areas.map((a) => a.y));
+  const right = Math.max(...areas.map((a) => a.x + a.width));
+  const bottom = Math.max(...areas.map((a) => a.y + a.height));
+  return { x: left, y: top, width: right - left, height: bottom - top };
+}
+
+/** The ids of the shapes whose area overlaps a rectangle, bottom first: what a marquee selects. */
+export function shapesTouching(drawing: Drawing, rect: Rect): string[] {
+  const size = artboardSize(drawing);
+  return drawing.shapes
+    .filter((shape) => {
+      const area = shapeArea(shape, size);
+      return (
+        !!area &&
+        area.x <= rect.x + rect.width &&
+        rect.x <= area.x + area.width &&
+        area.y <= rect.y + rect.height &&
+        rect.y <= area.y + area.height
+      );
+    })
+    .map((shape) => shape.id);
+}
+
+/** The edges and centre lines of every shape but the excluded ones, to snap to. */
+export function shapeLines(drawing: Drawing, exclude: readonly string[] = []): SnapTargets {
+  const size = artboardSize(drawing);
+  const set = new Set(exclude);
+  const lines = drawing.shapes
+    .filter((shape) => !set.has(shape.id))
+    .map((shape) => shapeArea(shape, size))
+    .filter((area): area is Rect => area !== null)
+    .map(rectLines);
+  return { xs: lines.flatMap((l) => l.xs), ys: lines.flatMap((l) => l.ys) };
 }
 
 /**

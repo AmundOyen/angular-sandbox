@@ -28,16 +28,18 @@ const START: Drawing = {
       [(selectedNode)]="selectedNode"
       [(tool)]="tool"
       [template]="template()"
+      [snap]="snap()"
       (edited)="edits.push($event)"
     />
   `,
 })
 class Host {
   readonly drawing = signal(START);
-  readonly selected = signal<string | null>(null);
+  readonly selected = signal<readonly string[]>([]);
   readonly selectedNode = signal<number | null>(null);
   readonly tool = signal<ShapeTool>('select');
   readonly template = signal<ShapeTemplate>(DEFAULT_TEMPLATE);
+  readonly snap = signal(true);
   readonly edits: Drawing[] = [];
 }
 
@@ -52,9 +54,16 @@ describe('ShapeCanvas', () => {
   const last = () => shapes()[shapes().length - 1];
 
   /** Dispatches a pointer event at a position in percent of the 800 × 600 px artboard. */
-  function pointer(target: Element, type: string, x: number, y: number, button = 0): void {
+  function pointer(
+    target: Element,
+    type: string,
+    x: number,
+    y: number,
+    button = 0,
+    init: MouseEventInit = {},
+  ): void {
     target.dispatchEvent(
-      new MouseEvent(type, { bubbles: true, button, clientX: x * 8, clientY: y * 6 }),
+      new MouseEvent(type, { bubbles: true, button, clientX: x * 8, clientY: y * 6, ...init }),
     );
   }
 
@@ -85,7 +94,7 @@ describe('ShapeCanvas', () => {
     pointer(stage(), 'pointerup', 20, 20);
     await fixture.whenStable();
 
-    expect(host.selected()).toBe('a');
+    expect(host.selected()).toEqual(['a']);
     expect(element.querySelector('app-rect-selector')).toBeTruthy();
     expect(host.edits).toEqual([]);
   });
@@ -98,30 +107,30 @@ describe('ShapeCanvas', () => {
   });
 
   it('clears the selection when the empty artboard is clicked', async () => {
-    host.selected.set('a');
+    host.selected.set(['a']);
     await fixture.whenStable();
 
     pointer(element.querySelector('svg.artwork')!, 'pointerdown', 90, 90);
     await fixture.whenStable();
 
-    expect(host.selected()).toBeNull();
+    expect(host.selected()).toEqual([]);
     expect(element.querySelector('app-rect-selector')).toBeNull();
   });
 
   it('leaves presses on the editor to the editor', async () => {
-    host.selected.set('a');
+    host.selected.set(['a']);
     await fixture.whenStable();
 
     pointer(element.querySelector('app-rect-selector .selection')!, 'pointerdown', 20, 20);
     pointer(stage(), 'pointerup', 20, 20);
 
-    expect(host.selected()).toBe('a');
+    expect(host.selected()).toEqual(['a']);
     expect(shapes()).toHaveLength(1);
   });
 
   it('ignores other buttons', () => {
     pointer(shapeElement('a'), 'pointerdown', 20, 20, 2);
-    expect(host.selected()).toBeNull();
+    expect(host.selected()).toEqual([]);
   });
 
   it('draws a rectangle with the rectangle tool, then goes back to select', async () => {
@@ -137,7 +146,7 @@ describe('ShapeCanvas', () => {
         rect: { x: 60, y: 50, width: 20, height: 40 },
       }),
     );
-    expect(host.selected()).toBe(last().id);
+    expect(host.selected()).toEqual([last().id]);
     expect(host.tool()).toBe('select');
     expect(host.edits).toEqual([START]);
   });
@@ -166,7 +175,7 @@ describe('ShapeCanvas', () => {
         rect: { x: 42.5, y: 40, width: 15, height: 20 },
       }),
     );
-    expect(host.selected()).toBe(last().id);
+    expect(host.selected()).toEqual([last().id]);
   });
 
   it('paints a new shape like the template', async () => {
@@ -189,7 +198,7 @@ describe('ShapeCanvas', () => {
     expect(last().kind).toBe('free');
     expect(last().name).toBe('Free form 1');
     expect(last().path.nodes.map((n) => [n.x, n.y])).toEqual([[25, 50]]);
-    expect(host.selected()).toBe(last().id);
+    expect(host.selected()).toEqual([last().id]);
     expect(host.selectedNode()).toBe(0);
     expect(host.tool()).toBe('select');
     expect(host.edits).toEqual([START]);
@@ -197,7 +206,7 @@ describe('ShapeCanvas', () => {
   });
 
   it('moves the selected shape with the arrow keys', async () => {
-    host.selected.set('a');
+    host.selected.set(['a']);
     await fixture.whenStable();
 
     stage().dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
@@ -207,5 +216,158 @@ describe('ShapeCanvas', () => {
 
     expect(shapes()[0].rect).toEqual({ x: 11, y: 20, width: 40, height: 40 });
     expect(host.edits).toHaveLength(2);
+  });
+
+  describe('with two shapes', () => {
+    /** b is 160 × 120 px at 480, 360. */
+    const TWO: Drawing = {
+      ...START,
+      shapes: [
+        START.shapes[0],
+        {
+          ...START.shapes[0],
+          id: 'b',
+          name: 'Rectangle 2',
+          rect: { x: 60, y: 60, width: 20, height: 20 },
+        },
+      ],
+    };
+
+    beforeEach(async () => {
+      host.drawing.set(TWO);
+      await fixture.whenStable();
+    });
+
+    const click = async (target: Element, x: number, y: number, init: MouseEventInit = {}) => {
+      pointer(target, 'pointerdown', x, y, 0, init);
+      pointer(stage(), 'pointerup', x, y);
+      await fixture.whenStable();
+    };
+
+    const guides = () =>
+      [...element.querySelectorAll('.guides line')].map((line) =>
+        line.getAttribute('x1') === '0'
+          ? { y: line.getAttribute('y1') }
+          : { x: line.getAttribute('x1') },
+      );
+
+    it('adds a shape to the selection or takes it out with Shift, Ctrl or Cmd', async () => {
+      await click(shapeElement('a'), 20, 20);
+      await click(shapeElement('b'), 70, 70, { shiftKey: true });
+
+      expect(host.selected()).toEqual(['a', 'b']);
+      expect(element.querySelector('app-rect-selector')).toBeNull();
+      expect(element.querySelectorAll('svg.outlines rect')).toHaveLength(2);
+      const box = element.querySelector('.group-box') as HTMLElement;
+      expect([box.style.left, box.style.top, box.style.width, box.style.height]).toEqual([
+        '10%',
+        '10%',
+        '70%',
+        '70%',
+      ]);
+
+      await click(shapeElement('a'), 20, 20, { ctrlKey: true });
+      expect(host.selected()).toEqual(['b']);
+      expect(host.edits).toEqual([]);
+    });
+
+    it('takes the shape in the editor out of the selection with a modifier', async () => {
+      host.selected.set(['a']);
+      await fixture.whenStable();
+
+      const editor = element.querySelector('app-rect-selector .selection')!;
+      await click(editor, 20, 20, { metaKey: true });
+
+      expect(host.selected()).toEqual([]);
+      expect(shapes()[0].rect).toEqual(TWO.shapes[0].rect);
+    });
+
+    it('selects the shapes a marquee touches', async () => {
+      pointer(element.querySelector('svg.artwork')!, 'pointerdown', 55, 55);
+      pointer(stage(), 'pointermove', 95, 95);
+      await fixture.whenStable();
+
+      expect(host.selected()).toEqual(['b']);
+      const marquee = element.querySelector('.marquee') as HTMLElement;
+      expect(parseFloat(marquee.style.left)).toBeCloseTo(55);
+      expect(parseFloat(marquee.style.width)).toBeCloseTo(40);
+
+      pointer(stage(), 'pointerup', 95, 95);
+      await fixture.whenStable();
+      expect(element.querySelector('.marquee')).toBeNull();
+      expect(host.edits).toEqual([]);
+    });
+
+    it('adds what a marquee touches to the selection with Shift', async () => {
+      host.selected.set(['b']);
+      await fixture.whenStable();
+
+      pointer(element.querySelector('svg.artwork')!, 'pointerdown', 5, 5, 0, { shiftKey: true });
+      pointer(stage(), 'pointermove', 15, 15);
+      pointer(stage(), 'pointerup', 15, 15);
+
+      expect(host.selected()).toEqual(['b', 'a']);
+    });
+
+    it('moves all the selected shapes when one of them is dragged', async () => {
+      host.selected.set(['a', 'b']);
+      await fixture.whenStable();
+
+      drag(shapeElement('b'), [70, 70], [73, 72]);
+
+      expect(shapes().map((s) => [s.rect.x, s.rect.y])).toEqual([
+        [13, 12],
+        [63, 62],
+      ]);
+      expect(host.selected()).toEqual(['a', 'b']);
+      expect(host.edits).toEqual([TWO]);
+    });
+
+    it('moves all the selected shapes with the arrow keys', async () => {
+      host.selected.set(['a', 'b']);
+      await fixture.whenStable();
+
+      stage().dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }));
+
+      expect(shapes().map((s) => s.rect.x)).toEqual([9, 59]);
+      expect(host.edits).toEqual([TWO]);
+    });
+
+    it("lines a moved shape up with another shape's edge, and shows the guide", async () => {
+      // a's right edge goes to 59.5, half a percent from b's left edge.
+      pointer(shapeElement('a'), 'pointerdown', 20, 20);
+      pointer(stage(), 'pointermove', 29.5, 23);
+      await fixture.whenStable();
+
+      expect(shapes()[0].rect).toEqual({ x: 20, y: 13, width: 40, height: 40 });
+      expect(guides()).toEqual([{ x: '60' }]);
+
+      pointer(stage(), 'pointerup', 29.5, 23);
+      await fixture.whenStable();
+      expect(element.querySelector('.guides')).toBeNull();
+    });
+
+    it("doesn't snap with Alt held or with snapping off", async () => {
+      pointer(shapeElement('a'), 'pointerdown', 20, 20);
+      pointer(stage(), 'pointermove', 29.5, 23, 0, { altKey: true });
+      await fixture.whenStable();
+      expect(shapes()[0].rect.x).toBeCloseTo(19.5);
+      expect(element.querySelector('.guides')).toBeNull();
+      pointer(stage(), 'pointerup', 29.5, 23);
+
+      host.drawing.set(TWO);
+      host.snap.set(false);
+      await fixture.whenStable();
+      drag(shapeElement('a'), [20, 20], [29.5, 23]);
+      expect(shapes()[0].rect.x).toBeCloseTo(19.5);
+    });
+
+    it("snaps the corners of a new shape to the other shapes' edges", async () => {
+      host.tool.set('rect');
+      await fixture.whenStable();
+      drag(stage(), [59.5, 35], [80.5, 45]);
+
+      expect(last().rect).toEqual({ x: 60, y: 35, width: 20, height: 10 });
+    });
   });
 });

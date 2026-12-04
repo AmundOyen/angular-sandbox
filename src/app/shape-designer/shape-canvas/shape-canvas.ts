@@ -1,9 +1,20 @@
-import { Component, computed, ElementRef, input, model, output, viewChild } from '@angular/core';
+import {
+  Component,
+  computed,
+  ElementRef,
+  input,
+  model,
+  output,
+  signal,
+  viewChild,
+} from '@angular/core';
 import {
   addNode,
+  AREA_LINES,
   EMPTY_PATH,
   fitToRatio,
   FreePath,
+  mergeTargets,
   MIN_SIZE,
   moveRect,
   PathSelector,
@@ -13,6 +24,9 @@ import {
   RectSelector,
   ShapeKind,
   Size,
+  snapPoint,
+  snapRect,
+  snapTolerance,
 } from '../../shape-core';
 import {
   addShape,
@@ -21,9 +35,12 @@ import {
   DEFAULT_TEMPLATE,
   Drawing,
   findShape,
-  moveShapeBy,
+  moveShapes,
   percentRatio,
+  selectionBounds,
   Shape,
+  shapeLines,
+  shapesTouching,
   ShapeTemplate,
   updateShape,
 } from '../drawing';
@@ -33,8 +50,9 @@ import { ShapeGraphics } from '../shape-graphics/shape-graphics';
 export type ShapeTool = 'select' | ShapeKind;
 
 type Drag =
-  | { kind: 'move'; id: string; origin: Point; start: Shape; before: Drawing }
-  | { kind: 'draw'; id: string; anchor: Point; ratio: number | null; before: Drawing };
+  | { kind: 'move'; ids: readonly string[]; origin: Point; before: Drawing; bounds: Rect | null }
+  | { kind: 'draw'; id: string; anchor: Point; ratio: number | null; before: Drawing }
+  | { kind: 'marquee'; anchor: Point; base: readonly string[] };
 
 /** Width and height in artboard pixels of a rectangle or circle placed with a click. */
 const CLICK_SIZE = 120;
@@ -42,15 +60,29 @@ const CLICK_SIZE = 120;
 const STEP = 1;
 const BIG_STEP = 10;
 
+const NO_GUIDES = { x: null, y: null };
+
+/** Whether a press adds to the selection or takes from it, rather than replacing it. */
+function isAdditive(event: MouseEvent): boolean {
+  return event.shiftKey || event.ctrlKey || event.metaKey;
+}
+
 /**
- * The artboard: draws the shapes and edits the selected one with the rectangle or free-form
- * editor from shape-core, laid over it.
+ * The artboard: draws the shapes and edits the selected ones.
  *
- * With the select tool, clicking a shape selects it and dragging moves it; clicking the empty
- * artboard clears the selection. With a shape tool, dragging draws a rectangle or circle (a click
- * places one of a default size), and clicking starts a free-form shape, which is then drawn node
- * by node in the free-form editor. Either way the tool goes back to select once the shape is
- * placed. Arrow keys move the selected shape when the artboard has focus.
+ * With the select tool, clicking a shape selects it and dragging moves it; Shift-, Ctrl- or
+ * Cmd-clicking a shape adds it to the selection or takes it out, and dragging on the empty
+ * artboard selects the shapes a marquee touches. Dragging any selected shape moves them all. A
+ * single selected shape is edited with the rectangle or free-form editor from shape-core, laid
+ * over it.
+ *
+ * With a shape tool, dragging draws a rectangle or circle (a click places one of a default size),
+ * and clicking starts a free-form shape, which is then drawn node by node in the free-form
+ * editor. Either way the tool goes back to select once the shape is placed. Arrow keys move the
+ * selected shapes when the artboard has focus.
+ *
+ * With `snap`, moved shapes line up their edges and centres with the artboard's and the other
+ * shapes', and so do the corners of a shape being drawn; Alt skips snapping.
  *
  * Like the editors, it changes `drawing` as the user works and emits `edited` with the drawing
  * as it was before each finished edit, so the edit can be undone.
@@ -63,14 +95,14 @@ const BIG_STEP = 10;
 })
 export class ShapeCanvas {
   readonly drawing = model.required<Drawing>();
-  /** The id of the selected shape. */
-  readonly selected = model<string | null>(null);
-  /** The selected node of a free-form shape. */
+  /** The ids of the selected shapes, the one selected last at the end. */
+  readonly selected = model<readonly string[]>([]);
+  /** The selected node of a free-form shape, when it is the only shape selected. */
   readonly selectedNode = model<number | null>(null);
   readonly tool = model<ShapeTool>('select');
   /** What a new shape takes: its colours, stroke width and ratio. */
   readonly template = input<ShapeTemplate>(DEFAULT_TEMPLATE);
-  /** Whether dragged nodes and handles line up with the artboard and other nodes. */
+  /** Whether dragged shapes, nodes and handles line up with the artboard and other shapes. */
   readonly snap = input(true);
   readonly canUndo = input(false);
   readonly canRedo = input(false);
@@ -82,59 +114,91 @@ export class ShapeCanvas {
 
   protected readonly size = computed(() => artboardSize(this.drawing()));
   protected readonly viewBox = computed(() => `0 0 ${this.size().width} ${this.size().height}`);
-  protected readonly selectedShape = computed(() => findShape(this.drawing(), this.selected()));
+
+  protected readonly selectedShapes = computed(() => {
+    const drawing = this.drawing();
+    return this.selected()
+      .map((id) => findShape(drawing, id))
+      .filter((shape): shape is Shape => !!shape);
+  });
+
+  /** The shape the editors work on: the selected one, if there is just one. */
+  protected readonly single = computed(() => {
+    const shapes = this.selectedShapes();
+    return shapes.length === 1 ? shapes[0] : undefined;
+  });
+
+  /** The box around several selected shapes, in percent of the artboard. */
+  protected readonly groupBox = computed(() => {
+    const shapes = this.selectedShapes();
+    return shapes.length > 1
+      ? selectionBounds(
+          this.drawing(),
+          shapes.map((shape) => shape.id),
+        )
+      : null;
+  });
 
   /** The selected shape's ratio in percent space, which its rectangle keeps while resized. */
   protected readonly ratio = computed(() => {
-    const shape = this.selectedShape();
+    const shape = this.single();
     return shape ? percentRatio(shape, this.size()) : null;
   });
+
+  /** The other shapes' edges and centres, for the editors to snap to. */
+  protected readonly otherLines = computed(() =>
+    this.snap() ? shapeLines(this.drawing(), this.selected()) : null,
+  );
+
+  /** The lines a drag snaps to, shown as guides. */
+  protected readonly guides = signal<{ x: number | null; y: number | null }>(NO_GUIDES);
+  /** The rectangle being dragged out to select shapes, in percent. */
+  protected readonly marquee = signal<Rect | null>(null);
 
   private readonly stage = viewChild.required<ElementRef<HTMLElement>>('stage');
   private drag: Drag | null = null;
 
   protected onPointerDown(event: PointerEvent): void {
+    if (event.button !== 0) {
+      return;
+    }
     const target = event.target as Element;
-    // The editors handle presses on the selected shape themselves.
-    if (event.button !== 0 || target.closest('app-rect-selector, app-path-selector')) {
+    // The editors handle presses on the selected shape themselves; with Shift, Ctrl or Cmd held
+    // they let them through, to take that shape out of the selection.
+    if (target.closest('app-rect-selector, app-path-selector')) {
+      const single = this.single();
+      if (single && isAdditive(event)) {
+        this.select(this.selected().filter((id) => id !== single.id));
+      }
       return;
     }
     this.stage().nativeElement.focus({ preventScroll: true });
     const point = this.toPoint(event);
     const tool = this.tool();
     if (tool === 'select') {
-      const id = target.closest('[data-shape-id]')?.getAttribute('data-shape-id') ?? null;
-      this.select(id);
-      const shape = findShape(this.drawing(), id);
-      if (shape) {
-        this.begin(event, {
-          kind: 'move',
-          id: shape.id,
-          origin: point,
-          start: shape,
-          before: this.drawing(),
-        });
-      }
+      this.pressWithSelect(event, target, point);
       return;
     }
 
     const before = this.drawing();
+    const start = this.snapped(point, event, []);
     if (tool === 'free') {
       // The first node; the free-form editor takes over for the rest.
-      const shape = this.create('free', { path: addNode(EMPTY_PATH, point) });
-      this.select(shape.id);
+      const shape = this.create('free', { path: addNode(EMPTY_PATH, start) });
+      this.select([shape.id]);
       this.selectedNode.set(0);
       this.tool.set('select');
+      this.guides.set(NO_GUIDES);
       this.edited.emit(before);
       event.preventDefault();
       return;
     }
-    const shape = this.create(tool, { rect: { x: point.x, y: point.y, width: 0, height: 0 } });
-    this.select(null);
+    const shape = this.create(tool, { rect: { x: start.x, y: start.y, width: 0, height: 0 } });
+    this.select([]);
     this.begin(event, {
       kind: 'draw',
       id: shape.id,
-      anchor: point,
+      anchor: start,
       ratio: percentRatio(this.template(), this.size()),
       before,
     });
@@ -146,19 +210,44 @@ export class ShapeCanvas {
       return;
     }
     const point = this.toPoint(event);
-    if (drag.kind === 'move') {
-      const moved = moveShapeBy(drag.start, point.x - drag.origin.x, point.y - drag.origin.y);
-      this.drawing.update((d) => updateShape(d, drag.id, { rect: moved.rect, path: moved.path }));
-    } else {
-      const rect = rectFromPoints(drag.anchor, point, drag.ratio);
-      this.drawing.update((d) => updateShape(d, drag.id, { rect }));
+    switch (drag.kind) {
+      case 'move': {
+        let dx = point.x - drag.origin.x;
+        let dy = point.y - drag.origin.y;
+        const tolerance = this.snapTolerance(event);
+        if (tolerance && drag.bounds) {
+          const moved = { ...drag.bounds, x: drag.bounds.x + dx, y: drag.bounds.y + dy };
+          const targets = mergeTargets(AREA_LINES, shapeLines(drag.before, drag.ids));
+          const snap = snapRect(moved, targets, tolerance);
+          dx += snap.dx;
+          dy += snap.dy;
+          this.guides.set({ x: snap.guideX, y: snap.guideY });
+        }
+        this.drawing.set(moveShapes(drag.before, drag.ids, dx, dy));
+        break;
+      }
+      case 'draw': {
+        const corner = this.snapped(point, event, [drag.id]);
+        const rect = rectFromPoints(drag.anchor, corner, drag.ratio);
+        this.drawing.update((d) => updateShape(d, drag.id, { rect }));
+        break;
+      }
+      case 'marquee': {
+        const rect = rectFromPoints(drag.anchor, point, null);
+        this.marquee.set(rect);
+        const touched = shapesTouching(this.drawing(), rect);
+        this.select([...drag.base, ...touched.filter((id) => !drag.base.includes(id))]);
+        break;
+      }
     }
   }
 
   protected onPointerUp(): void {
     const drag = this.drag;
     this.drag = null;
-    if (!drag) {
+    this.guides.set(NO_GUIDES);
+    this.marquee.set(null);
+    if (!drag || drag.kind === 'marquee') {
       return;
     }
     if (drag.kind === 'draw') {
@@ -168,7 +257,7 @@ export class ShapeCanvas {
         const rect = clickRect(drag.anchor, this.size(), drag.ratio);
         this.drawing.update((d) => updateShape(d, drag.id, { rect }));
       }
-      this.select(drag.id);
+      this.select([drag.id]);
       this.tool.set('select');
     }
     if (this.drawing() !== drag.before) {
@@ -176,7 +265,7 @@ export class ShapeCanvas {
     }
   }
 
-  /** Arrow keys move the selected shape, unless an editor used them for a node or the selection. */
+  /** Arrow keys move the selected shapes, unless an editor used them for a node or the selection. */
   protected onKeydown(event: KeyboardEvent): void {
     const step = event.shiftKey ? BIG_STEP : STEP;
     const delta: Record<string, [number, number]> = {
@@ -186,15 +275,17 @@ export class ShapeCanvas {
       ArrowDown: [0, step],
     };
     const move = delta[event.key];
-    const shape = this.selectedShape();
-    if (!move || !shape || event.defaultPrevented) {
+    const ids = this.selected();
+    if (!move || ids.length === 0 || event.defaultPrevented) {
       return;
     }
     event.preventDefault();
     const before = this.drawing();
-    const moved = moveShapeBy(shape, move[0], move[1]);
-    this.drawing.set(updateShape(before, shape.id, { rect: moved.rect, path: moved.path }));
-    this.edited.emit(before);
+    const moved = moveShapes(before, ids, move[0], move[1]);
+    if (moved !== before) {
+      this.drawing.set(moved);
+      this.edited.emit(before);
+    }
   }
 
   protected setPath(id: string, path: FreePath): void {
@@ -214,17 +305,64 @@ export class ShapeCanvas {
     this.edited.emit(updateShape(this.drawing(), id, { rect: before }));
   }
 
+  /** With the select tool: select, add to the selection, start moving, or start a marquee. */
+  private pressWithSelect(event: PointerEvent, target: Element, point: Point): void {
+    const id = target.closest('[data-shape-id]')?.getAttribute('data-shape-id') ?? null;
+    const selected = this.selected();
+    if (!id) {
+      const base = isAdditive(event) ? selected : [];
+      this.select(base);
+      this.begin(event, { kind: 'marquee', anchor: point, base });
+      return;
+    }
+    if (isAdditive(event)) {
+      this.select(selected.includes(id) ? selected.filter((x) => x !== id) : [...selected, id]);
+      event.preventDefault();
+      return;
+    }
+    // Pressing one of several selected shapes keeps them all, to move them together.
+    const ids = selected.includes(id) ? selected : [id];
+    this.select(ids);
+    const before = this.drawing();
+    this.begin(event, {
+      kind: 'move',
+      ids,
+      origin: point,
+      before,
+      bounds: selectionBounds(before, ids),
+    });
+  }
+
   private create(kind: ShapeKind, outline: { rect?: Rect; path?: FreePath }): Shape {
     const shape = createShape(this.drawing(), kind, outline, this.template());
     this.drawing.update((d) => addShape(d, shape));
     return shape;
   }
 
-  private select(id: string | null): void {
-    if (id !== this.selected()) {
-      this.selected.set(id);
+  private select(ids: readonly string[]): void {
+    const current = this.selected();
+    if (ids.length !== current.length || ids.some((id, i) => id !== current[i])) {
+      this.selected.set(ids);
       this.selectedNode.set(null);
     }
+  }
+
+  /** Snaps a point to the artboard and the shapes but the excluded ones, and shows the guides. */
+  private snapped(point: Point, event: PointerEvent, exclude: readonly string[]): Point {
+    const tolerance = this.snapTolerance(event);
+    if (!tolerance) {
+      return point;
+    }
+    const targets = mergeTargets(AREA_LINES, shapeLines(this.drawing(), exclude));
+    const result = snapPoint(point, targets, tolerance);
+    this.guides.set({ x: result.guideX, y: result.guideY });
+    return result.point;
+  }
+
+  /** The tolerance for snapping, or null if snapping is off, Alt is held or nothing is shown. */
+  private snapTolerance(event: PointerEvent): Point | null {
+    const box = this.stage().nativeElement.getBoundingClientRect();
+    return this.snap() && !event.altKey && box.width && box.height ? snapTolerance(box) : null;
   }
 
   private begin(event: PointerEvent, drag: Drag): void {
