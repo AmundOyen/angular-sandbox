@@ -783,6 +783,210 @@ function keepMirroredIfStill(node: PathNode): PathNode {
   return length(sum) < 1e-6 ? { ...node, mirrored: true } : node;
 }
 
+/** A piece of a path being cut, with the path's own nodes it starts and ends at, if any. */
+interface Piece extends Segment {
+  start: PathNode | null;
+  end: PathNode | null;
+}
+
+/** One side of a rectangle: what is past `limit` on `axis`, towards `past`, is cut off. */
+interface Side {
+  axis: 'x' | 'y';
+  limit: number;
+  past: 1 | -1;
+}
+
+/** How far points may stray past a side and still count as on it, in percent. */
+const CUT_TOLERANCE = 1e-9;
+/** Steps a curve is checked in for crossing a side; each crossing is then found exactly. */
+const CUT_STEPS = 32;
+
+/** How far a point is past a side: positive outside, zero on it, negative inside. */
+function pastSide(point: Point, side: Side): number {
+  return (point[side.axis] - side.limit) * side.past;
+}
+
+/** The parameters in (0, 1) where a piece crosses a side's line, in order. */
+function crossings(piece: Piece, side: Side): number[] {
+  const outside = (t: number) => pastSide(pointAt(piece, t), side) > 0;
+  const steps = piece.curved ? CUT_STEPS : 1;
+  const result: number[] = [];
+  for (let i = 0; i < steps; i++) {
+    let lo = i / steps;
+    let hi = (i + 1) / steps;
+    const startsOutside = outside(lo);
+    if (startsOutside === outside(hi)) {
+      continue;
+    }
+    for (let k = 0; k < 60; k++) {
+      const mid = (lo + hi) / 2;
+      if (outside(mid) === startsOutside) {
+        lo = mid;
+      } else {
+        hi = mid;
+      }
+    }
+    const t = (lo + hi) / 2;
+    if (t > 1e-9 && t < 1 - 1e-9) {
+      result.push(t);
+    }
+  }
+  return result;
+}
+
+/** Splits a piece in two at a parameter, the new ends exactly on a side's line. */
+function splitPiece(piece: Piece, t: number, side: Side): [Piece, Piece] {
+  const onLine = (p: Point): Point => ({ ...p, [side.axis]: side.limit });
+  if (!piece.curved) {
+    const mid = onLine(lerp(piece.from, piece.to, t));
+    return [
+      { ...piece, c1: piece.from, c2: mid, to: mid, end: null },
+      { ...piece, from: mid, c1: mid, c2: piece.to, start: null },
+    ];
+  }
+  const p01 = lerp(piece.from, piece.c1, t);
+  const p12 = lerp(piece.c1, piece.c2, t);
+  const p23 = lerp(piece.c2, piece.to, t);
+  const p012 = lerp(p01, p12, t);
+  const p123 = lerp(p12, p23, t);
+  const mid = onLine(lerp(p012, p123, t));
+  return [
+    { ...piece, c1: p01, c2: p012, to: mid, end: null },
+    { ...piece, from: mid, c1: p123, c2: p23, start: null },
+  ];
+}
+
+/** A straight line along a side's line, from where one piece leaves to where the next comes back. */
+function edgePiece(from: Piece, to: Piece): Piece {
+  return {
+    from: from.to,
+    c1: from.to,
+    c2: to.from,
+    to: to.from,
+    curved: false,
+    start: from.end,
+    end: to.start,
+  };
+}
+
+/** Cuts a closed loop of pieces at one side. The same loop if none of it is past the side. */
+function cutAtSide(pieces: Piece[], side: Side): Piece[] | null {
+  const split: { piece: Piece; outside: boolean }[] = [];
+  for (const piece of pieces) {
+    let rest = piece;
+    let done = 0;
+    for (const t of crossings(piece, side)) {
+      const [before, after] = splitPiece(rest, (t - done) / (1 - done), side);
+      split.push({ piece: before, outside: pastSide(pointAt(before, 0.5), side) > CUT_TOLERANCE });
+      rest = after;
+      done = t;
+    }
+    split.push({ piece: rest, outside: pastSide(pointAt(rest, 0.5), side) > CUT_TOLERANCE });
+  }
+  if (!split.some((s) => s.outside)) {
+    return pieces;
+  }
+  const n = split.length;
+  // Start after a piece that is cut off, so the loop ends with the line back along the side.
+  const first = split.findIndex((s, i) => !s.outside && split[(i + n - 1) % n].outside);
+  if (first === -1) {
+    return null;
+  }
+  const result: Piece[] = [];
+  let gap = false;
+  for (let k = 0; k < n; k++) {
+    const { piece, outside } = split[(first + k) % n];
+    if (outside) {
+      gap = true;
+    } else {
+      if (gap && length(sub(piece.from, result[result.length - 1].to)) > CUT_TOLERANCE) {
+        result.push(edgePiece(result[result.length - 1], piece));
+      }
+      gap = false;
+      result.push(piece);
+    }
+  }
+  if (length(sub(result[0].from, result[result.length - 1].to)) > CUT_TOLERANCE) {
+    result.push(edgePiece(result[result.length - 1], result[0]));
+  }
+  return result;
+}
+
+/**
+ * The nodes of a closed loop of pieces. The path's own nodes keep their kind and radius, and
+ * their handles where those didn't change. A node where a curve was cut is smooth, so the curve
+ * keeps its shape, with no handle on the side of the straight cut; one on a straight line is
+ * sharp.
+ */
+function nodesOf(pieces: Piece[]): PathNode[] {
+  const nodes = pieces.map((piece, i) => {
+    const before = pieces[(i + pieces.length - 1) % pieces.length];
+    const handleIn = before.curved ? sub(before.c2, piece.from) : ZERO;
+    const handleOut = piece.curved ? sub(piece.c1, piece.from) : ZERO;
+    const own = piece.start ?? before.end;
+    const same = (a: Point, b: Point) => length(sub(a, b)) < CUT_TOLERANCE;
+    if (own) {
+      if (same(own.handleIn, handleIn) && same(own.handleOut, handleOut)) {
+        return own;
+      }
+      const node = { ...own, handleIn, handleOut, mirrored: false };
+      return own.mirrored ? keepMirroredIfStill(node) : node;
+    }
+    if (before.curved || piece.curved) {
+      return {
+        x: piece.from.x,
+        y: piece.from.y,
+        smooth: true,
+        mirrored: false,
+        handleIn,
+        handleOut,
+      };
+    }
+    return sharpNode(piece.from);
+  });
+  // A node exactly where the one before it is adds nothing.
+  return nodes.filter((node, i) => {
+    const before = nodes[(i + nodes.length - 1) % nodes.length];
+    return i === 0 || length(sub(node, before)) > CUT_TOLERANCE;
+  });
+}
+
+/**
+ * Cuts a free-form shape to a rectangle, for a shape that reaches past it: what is outside is
+ * cut off along the rectangle's edges, which become straight lines, and curves that stay
+ * inside keep their shape. The shape is treated as closed, as a mask is. Returns the same path
+ * if nothing reaches past the rectangle, and null if too little is left to enclose an area.
+ */
+export function clipPath(path: FreePath, rect: Rect): FreePath | null {
+  if (!isUsable(path)) {
+    return path;
+  }
+  const sides: Side[] = [
+    { axis: 'x', limit: rect.x, past: -1 },
+    { axis: 'x', limit: rect.x + rect.width, past: 1 },
+    { axis: 'y', limit: rect.y, past: -1 },
+    { axis: 'y', limit: rect.y + rect.height, past: 1 },
+  ];
+  const { nodes } = path;
+  const start: Piece[] = segments(path, true).map((segment, i) => ({
+    ...segment,
+    start: nodes[i],
+    end: nodes[(i + 1) % nodes.length],
+  }));
+  let pieces: Piece[] | null = start;
+  for (const side of sides) {
+    pieces = cutAtSide(pieces, side);
+    if (!pieces) {
+      return null;
+    }
+  }
+  if (pieces === start) {
+    return path;
+  }
+  const clipped = nodesOf(pieces);
+  return clipped.length >= MIN_NODES ? { nodes: clipped, closed: true } : null;
+}
+
 /**
  * Lines worth lining up with: the image's edges and centre lines, and every node's x and y,
  * except the node being moved.

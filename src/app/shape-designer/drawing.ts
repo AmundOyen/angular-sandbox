@@ -3,7 +3,9 @@ import {
   EMPTY_PATH,
   fitToRatio,
   FreePath,
+  clipPath,
   isUsable,
+  MIN_SIZE,
   moveRect,
   Orientation,
   orientRatio,
@@ -434,6 +436,16 @@ function movedExtent(shape: Shape, size: Size): { xs: number[]; ys: number[] } {
   return { xs: [x, x + width], ys: [y, y + height] };
 }
 
+/** How {@link moveShapes} moves shapes. */
+export interface MoveOptions {
+  /**
+   * Lets images go past the artboard's edges, as when they are dragged, and cuts what they
+   * show there ({@link cutImageAtArtboard}). At least a sliver of each stays on the artboard;
+   * other shapes still stop at the edges.
+   */
+  cut?: boolean;
+}
+
 /**
  * Moves several shapes together by a delta in percent, as far as they can all go inside the
  * artboard, so they keep their places relative to each other. Returns the same drawing if they
@@ -444,27 +456,55 @@ export function moveShapes(
   ids: readonly string[],
   dx: number,
   dy: number,
+  options: MoveOptions = {},
 ): Drawing {
   const size = artboardSize(drawing);
   const set = new Set(ids);
-  const extents = drawing.shapes
-    .filter((shape) => set.has(shape.id))
-    .map((shape) => movedExtent(shape, size));
-  const xs = extents.flatMap((e) => e.xs);
-  const ys = extents.flatMap((e) => e.ys);
-  if (xs.length === 0) {
+  const cuts = (shape: Shape) => !!options.cut && shape.kind === 'image';
+  let [left, right, up, down] = [-Infinity, Infinity, -Infinity, Infinity];
+  let moving = false;
+  for (const shape of drawing.shapes.filter((s) => set.has(s.id))) {
+    const { xs, ys } = movedExtent(shape, size);
+    if (xs.length === 0) {
+      continue;
+    }
+    moving = true;
+    const [minX, maxX, minY, maxY] = [
+      Math.min(...xs),
+      Math.max(...xs),
+      Math.min(...ys),
+      Math.max(...ys),
+    ];
+    // How far each way the shape can go: to the edge, or for an image that is cut, until only
+    // a sliver is left. One already past an edge is never pushed back.
+    const [lowX, highX, lowY, highY] = cuts(shape)
+      ? [MIN_SIZE - maxX, 100 - MIN_SIZE - minX, MIN_SIZE - maxY, 100 - MIN_SIZE - minY]
+      : [-minX, 100 - maxX, -minY, 100 - maxY];
+    left = Math.max(left, Math.min(0, lowX));
+    right = Math.min(right, Math.max(0, highX));
+    up = Math.max(up, Math.min(0, lowY));
+    down = Math.min(down, Math.max(0, highY));
+  }
+  if (!moving) {
     return drawing;
   }
-  const x = limitDelta(dx, Math.min(...xs), Math.max(...xs));
-  const y = limitDelta(dy, Math.min(...ys), Math.max(...ys));
+  const x = clamp(dx, left, right);
+  const y = clamp(dy, up, down);
   if (x === 0 && y === 0) {
     return drawing;
   }
   return {
     ...drawing,
-    shapes: drawing.shapes.map((shape) =>
-      set.has(shape.id) ? moveShapeBy(shape, x, y, size) : shape,
-    ),
+    shapes: drawing.shapes.map((shape) => {
+      if (!set.has(shape.id)) {
+        return shape;
+      }
+      if (!cuts(shape)) {
+        return moveShapeBy(shape, x, y, size);
+      }
+      const rect = { ...shape.rect, x: shape.rect.x + x, y: shape.rect.y + y };
+      return cutImageAtArtboard({ ...shape, rect });
+    }),
   };
 }
 
@@ -646,6 +686,63 @@ function keepMaskInside(shape: Shape): Shape {
     y: clamp(node.y, part.y, part.y + part.height),
   }));
   return withMask(shape, { ...mask, path: { ...mask.path, nodes } });
+}
+
+function intersect(a: Rect, b: Rect): Rect | null {
+  const x = Math.max(a.x, b.x);
+  const y = Math.max(a.y, b.y);
+  const right = Math.min(a.x + a.width, b.x + b.width);
+  const bottom = Math.min(a.y + a.height, b.y + b.height);
+  return right > x && bottom > y ? { x, y, width: right - x, height: bottom - y } : null;
+}
+
+/**
+ * Where an image's mask is cut, in percent of the image: at the artboard's edges, and nowhere
+ * past the image's own edges, which show nothing anyway.
+ */
+function cutRegion(part: Rect): Rect {
+  const far = 1e6;
+  const near = 1e-6;
+  const left = part.x > near ? part.x : -far;
+  const top = part.y > near ? part.y : -far;
+  const right = part.x + part.width < 100 - near ? part.x + part.width : far;
+  const bottom = part.y + part.height < 100 - near ? part.y + part.height : far;
+  return { x: left, y: top, width: right - left, height: bottom - top };
+}
+
+/**
+ * Cuts what an image layer shows at the artboard's edges, for an image dragged past them: its
+ * mask, or all of it without one, loses what is off the artboard. A rectangle becomes a smaller
+ * rectangle, with a free ratio, and so does an image without a mask; a circle becomes a
+ * free-form outline, so it keeps its curve with a straight edge where it was cut; a free-form
+ * mask is cut along the edges. Returns the same shape if nothing it shows is off the artboard.
+ */
+export function cutImageAtArtboard(shape: Shape): Shape {
+  const image = shape.image;
+  if (!image) {
+    return shape;
+  }
+  const part = imageOnArtboard(shape);
+  const mask = image.mask;
+  const freeRatio = { ...shape, ratio: RATIO_PRESETS[0] };
+  if (!mask) {
+    return isInside(WHOLE, part) || part.width <= 0 || part.height <= 0
+      ? shape
+      : withMask(freeRatio, { kind: 'rect', rect: part, path: EMPTY_PATH });
+  }
+  if (mask.kind === 'rect') {
+    const rect = isInside(mask.rect, part) ? null : intersect(mask.rect, part);
+    return rect ? withMask(freeRatio, { ...mask, rect }) : shape;
+  }
+  const outline = mask.kind === 'circle' ? pathFromEllipse(mask.rect) : mask.path;
+  if (mask.kind === 'circle' && isInside(mask.rect, part)) {
+    return shape;
+  }
+  const path = clipPath(outline, cutRegion(part));
+  if (!path || path === mask.path) {
+    return shape;
+  }
+  return withMask(shape, { kind: 'free', rect: intersect(mask.rect, part) ?? mask.rect, path });
 }
 
 /**

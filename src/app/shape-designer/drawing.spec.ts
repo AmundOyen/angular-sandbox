@@ -6,6 +6,7 @@ import {
   convertShape,
   createImageShape,
   createShape,
+  cutImageAtArtboard,
   DEFAULT_TEMPLATE,
   Drawing,
   drawingToSvg,
@@ -726,6 +727,82 @@ describe('image layers', () => {
       expect(turned.x).toBeCloseTo(50);
       expect(turned.width).toBeCloseTo(50);
       expect(turned.height).toBeCloseTo((150 / 450) * 100);
+    });
+  });
+
+  describe('dragged past the artboard', () => {
+    const circle = image({
+      kind: 'circle',
+      rect: { x: 50, y: 0, width: 50, height: 50 },
+      path: EMPTY_PATH,
+    });
+    const drag = (shape: Shape, dx: number, dy = 0, others: Shape[] = []) =>
+      moveShapes(drawing(shape, ...others), [shape.id, ...others.map((o) => o.id)], dx, dy, {
+        cut: true,
+      });
+
+    it('cuts a circle mask at the edge into a free-form one that keeps its curve', () => {
+      // What shows spans 40–60% across; 50% further right, its right half is past the edge.
+      const moved = drag(circle, 50);
+      const cut = moved.shapes[0];
+
+      expect(cut.rect.x).toBe(70);
+      expect(cut.image!.mask!.kind).toBe('free');
+      expect(cut.image!.mask!.rect).toEqual({ x: 50, y: 0, width: 25, height: 50 });
+      const bounds = selectionBounds(moved, ['i'])!;
+      expect(bounds.x).toBeCloseTo(90);
+      expect(bounds.x + bounds.width).toBeCloseTo(100);
+      // Cut through its middle, it is still as tall as the circle.
+      expect(bounds.height).toBeCloseTo(30);
+      // Without cutting, it stops at the edge as before.
+      expect(moveShapes(drawing(circle), ['i'], 50, 0).shapes[0].rect.x).toBe(60);
+    });
+
+    it('leaves a sliver on the artboard however far it is dragged', () => {
+      const moved = drag(circle, 200, -200);
+      const bounds = selectionBounds(moved, ['i'])!;
+
+      expect(bounds.x).toBeCloseTo(99);
+      expect(bounds.y + bounds.height).toBeCloseTo(1);
+    });
+
+    it('cuts a rectangle mask to a smaller one, with a free ratio', () => {
+      const square = {
+        ...image({ kind: 'rect', rect: { x: 0, y: 0, width: 100, height: 50 }, path: EMPTY_PATH }),
+        ratio: ratio('1:1'),
+      };
+      const cut = drag(square, 0, -30).shapes[0];
+
+      // The image's top is 20% above the artboard: a third of its 60%.
+      expect(cut.image!.mask!.rect.y).toBeCloseTo(100 / 3);
+      expect(cut.image!.mask!.rect.height).toBeCloseTo(50 - 100 / 3);
+      expect(cut.ratio).toEqual(RATIO_PRESETS[0]);
+    });
+
+    it('gives an image without a mask one for the part left on the artboard', () => {
+      const cut = drag(image(null), 60).shapes[0];
+
+      expect(cut.rect.x).toBe(80);
+      expect(cut.image!.mask).toEqual({
+        kind: 'rect',
+        rect: { x: 0, y: 0, width: 50, height: 100 },
+        path: EMPTY_PATH,
+      });
+    });
+
+    it('stops where another shape dragged with it reaches the edge', () => {
+      const rect = shape({ id: 'r', rect: { x: 70, y: 10, width: 20, height: 20 } });
+      const moved = drag(circle, 30, 0, [rect]);
+
+      expect(moved.shapes[1].rect.x).toBe(80);
+      expect(moved.shapes[0].rect.x).toBe(30);
+      expect(moved.shapes[0].image).toBe(circle.image);
+    });
+
+    it('is left as it is while nothing it shows is off the artboard', () => {
+      expect(cutImageAtArtboard(circle)).toBe(circle);
+      const past = { ...image(null), rect: { x: -20, y: 10, width: 40, height: 60 } };
+      expect(cutImageAtArtboard(setImageMask(past, 'free'))).toEqual(setImageMask(past, 'free'));
     });
   });
 

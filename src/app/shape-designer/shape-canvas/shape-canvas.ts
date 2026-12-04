@@ -98,7 +98,8 @@ function isAdditive(event: MouseEvent): boolean {
  *
  * An image is moved and resized by the box around what it shows, which stays on the artboard;
  * the rest of the image may reach past the edges, and a selected image shows what its mask hides
- * faintly. Double-clicking it, or setting `editingMask`, edits its mask instead, with the same
+ * faintly. Dragged past an edge, an image is cut there: what shows of it is cut to the artboard,
+ * so its mask's edge lines up with the artboard's. Arrow keys and resizing stop at the edges. Double-clicking it, or setting `editingMask`, edits its mask instead, with the same
  * editors laid over the part of the image on the artboard; pressing anywhere else ends that.
  * With `acceptImages`, image files dropped on the artboard are passed on in `imageDrop`.
  *
@@ -213,11 +214,15 @@ export class ShapeCanvas {
     }
     const target = event.target as Element;
     // The editors handle presses on the selected shape themselves; with Shift, Ctrl or Cmd held
-    // they let them through, to take that shape out of the selection.
+    // they let them through, to take that shape out of the selection. An image's editor lets
+    // presses on it through too, for the image to be moved here, past the artboard's edges.
     if (target.closest('app-rect-selector, app-path-selector')) {
       const single = this.single();
       if (single && isAdditive(event)) {
         this.select(this.selected().filter((id) => id !== single.id));
+      } else if (single?.kind === 'image' && !this.editingMask() && !target.closest('.handle')) {
+        this.stage().nativeElement.focus({ preventScroll: true });
+        this.startMove(event, [single.id], this.toPoint(event));
       }
       return;
     }
@@ -274,7 +279,8 @@ export class ShapeCanvas {
           dy += snap.dy;
           this.guides.set({ x: snap.guideX, y: snap.guideY });
         }
-        this.drawing.set(moveShapes(drag.before, drag.ids, dx, dy));
+        // Dragged images may go past the edges, which cut them.
+        this.drawing.set(moveShapes(drag.before, drag.ids, dx, dy, { cut: true }));
         break;
       }
       case 'draw': {
@@ -437,6 +443,10 @@ export class ShapeCanvas {
     // Pressing one of several selected shapes keeps them all, to move them together.
     const ids = selected.includes(id) ? selected : [id];
     this.select(ids);
+    this.startMove(event, ids, point);
+  }
+
+  private startMove(event: PointerEvent, ids: readonly string[], point: Point): void {
     const before = this.drawing();
     this.begin(event, {
       kind: 'move',

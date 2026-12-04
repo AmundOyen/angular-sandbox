@@ -48,7 +48,9 @@ const STEP = 1;
  * Without `src` it is an overlay for editing a shape drawn by something else: it fills its host,
  * which its parent sizes and places, shows no shade, and lets clicks outside the rectangle through
  * to what is below instead of drawing a new one. A press on the rectangle with Shift, Ctrl or Cmd
- * held goes through too, so the page can use it to add to or take from a selection.
+ * held goes through too, so the page can use it to add to or take from a selection. Without
+ * `movable`, every press on the rectangle goes through, so the page can move it its own way;
+ * its handles and the arrow keys still work.
  */
 @Component({
   selector: 'app-rect-selector',
@@ -70,6 +72,8 @@ export class RectSelector {
   readonly snap = input(false);
   /** More lines to snap to, such as the edges and centres of other shapes. */
   readonly snapLines = input<SnapTargets | null>(null);
+  /** Whether dragging the rectangle moves it; otherwise the press goes through to the page. */
+  readonly movable = input(true);
 
   /** Emits the rectangle as it was before a finished edit, so the edit can be undone. */
   readonly edited = output<Rect>();
@@ -108,7 +112,7 @@ export class RectSelector {
     if (event.button !== 0) {
       return;
     }
-    if (this.overlay() && (event.shiftKey || event.ctrlKey || event.metaKey)) {
+    if (this.overlay() && (event.shiftKey || event.ctrlKey || event.metaKey || !this.movable())) {
       return;
     }
     event.stopPropagation();

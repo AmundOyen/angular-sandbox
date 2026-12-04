@@ -103,10 +103,12 @@
         (redo)="redo.emit()"
       />
     } @else if (imageBox(); as box) {
-      <!-- What the image shows stays on the artboard, which the editor sees to. -->
+      <!-- What the image shows stays on the artboard, which the editor sees to. Dragging it is
+           left to the canvas, which lets the image go past the edges and cuts it there. -->
       <app-rect-selector
         [label]="shape.name"
         [ratio]="ratio()"
+        [movable]="false"
         [snap]="snap()"
         [snapLines]="otherLines()"
         [rect]="box"
