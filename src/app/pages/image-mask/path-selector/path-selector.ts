@@ -1,7 +1,10 @@
 import {
+  afterNextRender,
   Component,
   computed,
+  DestroyRef,
   ElementRef,
+  inject,
   input,
   model,
   output,
@@ -26,6 +29,7 @@ import {
   moveNode,
   nearestT,
   pullHandles,
+  radiusHandle,
   segments,
   setMirrored,
   setSmooth,
@@ -47,7 +51,18 @@ type Drag =
   | { kind: 'place'; index: number; origin: Point; before: FreePath; pulling: boolean }
   | { kind: 'node'; index: number; offset: Point; before: FreePath }
   | { kind: 'handle'; index: number; side: HandleSide; before: FreePath }
-  | { kind: 'shape'; origin: Point; start: FreePath; before: FreePath };
+  | { kind: 'shape'; origin: Point; start: FreePath; before: FreePath }
+  | {
+      kind: 'radius';
+      index: number;
+      /** Where the drag started, in image pixels. */
+      origin: Point;
+      start: number;
+      direction: Point;
+      radiusPerPixel: number;
+      maxRadius: number;
+      before: FreePath;
+    };
 
 type MenuTarget =
   | { kind: 'node'; index: number }
@@ -56,6 +71,11 @@ type MenuTarget =
 
 /** How close, in screen pixels, a point must be to a line to snap to it. */
 const SNAP_DISTANCE = 8;
+/**
+ * How far, in screen pixels, a radius handle stays from its node at least, so a small radius
+ * doesn't hide it under the node.
+ */
+const RADIUS_HANDLE_OFFSET = 16;
 /** How far, in screen pixels, the pointer must move while placing a node to pull out handles. */
 const PULL_DISTANCE = 4;
 /** Keyboard step in percent of the image, and with Shift held. */
@@ -85,6 +105,47 @@ export class PathSelector {
   /** The image's size in pixels, so rounded corners are circular however the image is shaped. */
   readonly imageSize = input<Size>({ width: 100, height: 100 });
   readonly snap = input(true);
+
+  /** The editor's width on screen, to keep radius handles clear of their nodes at any zoom. */
+  private readonly stageWidth = signal(0);
+
+  constructor() {
+    const destroyRef = inject(DestroyRef);
+    afterNextRender(() => {
+      if (typeof ResizeObserver === 'undefined') {
+        return;
+      }
+      const observer = new ResizeObserver(([entry]) =>
+        this.stageWidth.set(entry.contentRect.width),
+      );
+      observer.observe(this.stage().nativeElement);
+      destroyRef.onDestroy(() => observer.disconnect());
+    });
+  }
+
+  /** A handle in the middle of each rounded corner's arc, to drag the radius. */
+  protected readonly radiusHandles = computed(() => {
+    const size = this.imageSize();
+    const path = this.path();
+    const screenWidth = this.stageWidth();
+    // Image pixels per screen pixel.
+    const scaleToImage = screenWidth ? size.width / screenWidth : 0;
+    const minDistance = RADIUS_HANDLE_OFFSET * scaleToImage;
+    return path.nodes.flatMap((node, index) => {
+      const handle = radiusHandle(path, index, size);
+      if (!handle) {
+        return [];
+      }
+      const extra = Math.max(0, minDistance - handle.distance);
+      return [
+        {
+          index,
+          x: handle.point.x + ((handle.direction.x * extra) / size.width) * 100,
+          y: handle.point.y + ((handle.direction.y * extra) / size.height) * 100,
+        },
+      ];
+    });
+  });
   readonly canUndo = input(false);
   readonly canRedo = input(false);
 
@@ -216,6 +277,29 @@ export class PathSelector {
     this.begin(event, { kind: 'handle', index, side, before: this.path() });
   }
 
+  protected startRadius(event: PointerEvent, index: number): void {
+    if (event.button !== 0) {
+      return;
+    }
+    event.stopPropagation();
+    const path = this.path();
+    const handle = radiusHandle(path, index, this.imageSize());
+    if (!handle) {
+      return;
+    }
+    this.selected.set(index);
+    this.begin(event, {
+      kind: 'radius',
+      index,
+      origin: this.toImagePixels(this.toPoint(event)),
+      start: Math.min(path.nodes[index].radius ?? 0, handle.maxRadius),
+      direction: handle.direction,
+      radiusPerPixel: handle.radiusPerPixel,
+      maxRadius: handle.maxRadius,
+      before: path,
+    });
+  }
+
   protected startMoveShape(event: PointerEvent): void {
     if (event.button !== 0 || this.drawing()) {
       return;
@@ -255,6 +339,18 @@ export class PathSelector {
         const targets = { xs: [node.x, 0, 50, 100], ys: [node.y, 0, 50, 100] };
         const snapped = this.snapped(point, targets, event);
         this.path.set(moveHandle(this.path(), drag.index, drag.side, snapped));
+        break;
+      }
+      case 'radius': {
+        // Only movement along the corner's bisector counts: out grows the radius, in shrinks it.
+        const p = this.toImagePixels(point);
+        const along =
+          (p.x - drag.origin.x) * drag.direction.x + (p.y - drag.origin.y) * drag.direction.y;
+        const radius = Math.min(
+          drag.maxRadius,
+          Math.max(1, Math.round(drag.start + along * drag.radiusPerPixel)),
+        );
+        this.path.set(setRadius(this.path(), drag.index, radius));
         break;
       }
       case 'shape':
@@ -438,6 +534,11 @@ export class PathSelector {
     this.dragging.set(true);
     (event.target as Element).setPointerCapture?.(event.pointerId);
     event.preventDefault();
+  }
+
+  private toImagePixels(point: Point): Point {
+    const { width, height } = this.imageSize();
+    return { x: (point.x * width) / 100, y: (point.y * height) / 100 };
   }
 
   private toPoint(event: MouseEvent): Point {

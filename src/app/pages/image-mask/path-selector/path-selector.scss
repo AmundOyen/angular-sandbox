@@ -90,7 +90,8 @@ img {
 }
 
 .node,
-.knob {
+.knob,
+.radius-knob {
   --size: 12px;
 
   position: absolute;
@@ -136,6 +137,20 @@ img {
   &:focus-visible {
     outline: 2px solid var(--mat-sys-primary);
     outline-offset: 2px;
+  }
+}
+
+// A hollow ring inside a rounded corner; dragging it in or out sets the radius.
+.radius-knob {
+  --size: 12px;
+
+  border: 2px solid var(--mat-sys-primary);
+  border-radius: 50%;
+  background: rgb(255 255 255 / 85%);
+  cursor: grab;
+
+  @media (pointer: coarse) {
+    --size: 20px;
   }
 }
 

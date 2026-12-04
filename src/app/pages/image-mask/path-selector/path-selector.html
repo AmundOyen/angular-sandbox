@@ -105,6 +105,17 @@
     }
   }
 
+  @for (handle of radiusHandles(); track handle.index) {
+    <span
+      class="radius-knob"
+      title="Drag to change the radius"
+      [attr.data-node]="handle.index"
+      [style.left.%]="handle.x"
+      [style.top.%]="handle.y"
+      (pointerdown)="startRadius($event, handle.index)"
+    ></span>
+  }
+
   @for (item of nodes(); track item.index) {
     <span
       class="node"
