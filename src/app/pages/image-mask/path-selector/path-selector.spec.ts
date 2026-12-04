@@ -150,6 +150,29 @@ describe('PathSelector', () => {
     expect(host.undos).toBe(1);
   });
 
+  it('draws each handle line from its node, also when the handles are not mirrored', async () => {
+    host.path.set({
+      closed: false,
+      nodes: [
+        {
+          x: 50,
+          y: 50,
+          smooth: true,
+          mirrored: false,
+          handleIn: { x: -20, y: 0 },
+          handleOut: { x: 10, y: -5 },
+        },
+      ],
+    });
+    await fixture.whenStable();
+    const line = (side: string) => {
+      const el = element.querySelector(`.handle-line[data-side="${side}"]`)!;
+      return ['x1', 'y1', 'x2', 'y2'].map((a) => Number(el.getAttribute(a)));
+    };
+    expect(line('in')).toEqual([50, 50, 30, 50]);
+    expect(line('out')).toEqual([50, 50, 60, 45]);
+  });
+
   describe('context menu', () => {
     beforeEach(async () => {
       host.path.set(pathFromRect({ x: 10, y: 10, width: 40, height: 40 }));
