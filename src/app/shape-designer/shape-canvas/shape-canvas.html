@@ -3,7 +3,7 @@
   class="stage"
   tabindex="-1"
   role="group"
-  aria-label="Artboard. Arrow keys move the selected shape."
+  aria-label="Artboard. Arrow keys move the selected shapes."
   [class.drawing-tool]="tool() !== 'select'"
   [class.transparent]="!drawing().background"
   [style.--artboard-aspect]="size().width + ' / ' + size().height"
@@ -20,12 +20,30 @@
     <g shapeGraphics [shapes]="drawing().shapes" [size]="size()" [interactive]="true"></g>
   </svg>
 
-  @if (selectedShape(); as shape) {
+  @if (selectedShapes().length > 1) {
+    <!-- Several shapes: an outline on each and a box around them all. -->
+    <svg class="outlines" aria-hidden="true" [attr.viewBox]="viewBox()">
+      <g shapeGraphics [shapes]="selectedShapes()" [size]="size()"></g>
+    </svg>
+    @if (groupBox(); as box) {
+      <div
+        class="group-box"
+        aria-hidden="true"
+        [style.left.%]="box.x"
+        [style.top.%]="box.y"
+        [style.width.%]="box.width"
+        [style.height.%]="box.height"
+      ></div>
+    }
+  }
+
+  @if (single(); as shape) {
     @if (shape.kind === 'free') {
       <app-path-selector
         [label]="shape.name"
         [imageSize]="size()"
         [snap]="snap()"
+        [snapLines]="otherLines()"
         [canUndo]="canUndo()"
         [canRedo]="canRedo()"
         [path]="shape.path"
@@ -40,6 +58,8 @@
         [label]="shape.name"
         [ratio]="ratio()"
         [round]="shape.kind === 'circle'"
+        [snap]="snap()"
+        [snapLines]="otherLines()"
         [rect]="shape.rect"
         (rectChange)="setRect(shape.id, $event)"
         (edited)="recordRect(shape.id, $event)"
@@ -47,5 +67,42 @@
         (redo)="redo.emit()"
       />
     }
+  }
+
+  @let guide = guides();
+  @if (guide.x !== null || guide.y !== null) {
+    <svg class="guides" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+      @if (guide.x !== null) {
+        <line
+          class="guide"
+          vector-effect="non-scaling-stroke"
+          [attr.x1]="guide.x"
+          [attr.x2]="guide.x"
+          y1="0"
+          y2="100"
+        />
+      }
+      @if (guide.y !== null) {
+        <line
+          class="guide"
+          vector-effect="non-scaling-stroke"
+          x1="0"
+          x2="100"
+          [attr.y1]="guide.y"
+          [attr.y2]="guide.y"
+        />
+      }
+    </svg>
+  }
+
+  @if (marquee(); as box) {
+    <div
+      class="marquee"
+      aria-hidden="true"
+      [style.left.%]="box.x"
+      [style.top.%]="box.y"
+      [style.width.%]="box.width"
+      [style.height.%]="box.height"
+    ></div>
   }
 </div>

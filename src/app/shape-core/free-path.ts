@@ -1,4 +1,5 @@
 import { Point, Rect, Size } from './rect';
+import { SnapTargets } from './snap';
 
 /**
  * A corner of a free-form shape, in percent of the image's width and height (0–100).
@@ -782,19 +783,6 @@ function keepMirroredIfStill(node: PathNode): PathNode {
   return length(sum) < 1e-6 ? { ...node, mirrored: true } : node;
 }
 
-export interface SnapTargets {
-  xs: number[];
-  ys: number[];
-}
-
-export interface SnapResult {
-  point: Point;
-  /** The vertical line snapped to, if any. */
-  guideX: number | null;
-  /** The horizontal line snapped to, if any. */
-  guideY: number | null;
-}
-
 /**
  * Lines worth lining up with: the image's edges and centre lines, and every node's x and y,
  * except the node being moved.
@@ -805,26 +793,4 @@ export function snapTargets(path: FreePath, exclude?: number): SnapTargets {
     xs: [0, 50, 100, ...others.map((n) => n.x)],
     ys: [0, 50, 100, ...others.map((n) => n.y)],
   };
-}
-
-/**
- * Snaps each coordinate of a point to the nearest target line within a tolerance, which is
- * given per axis so it can be a fixed number of pixels on any image.
- */
-export function snapPoint(point: Point, targets: SnapTargets, tolerance: Point): SnapResult {
-  const nearest = (value: number, candidates: number[], tol: number) => {
-    let best: number | null = null;
-    for (const c of candidates) {
-      if (
-        Math.abs(c - value) <= tol &&
-        (best === null || Math.abs(c - value) < Math.abs(best - value))
-      ) {
-        best = c;
-      }
-    }
-    return best;
-  };
-  const guideX = nearest(point.x, targets.xs, tolerance.x);
-  const guideY = nearest(point.y, targets.ys, tolerance.y);
-  return { point: { x: guideX ?? point.x, y: guideY ?? point.y }, guideX, guideY };
 }

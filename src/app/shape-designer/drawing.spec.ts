@@ -1,6 +1,7 @@
 import { addNode, closePath, EMPTY_PATH, FreePath, pathBounds, RATIO_PRESETS } from '../shape-core';
 import {
   arrangeShape,
+  arrangeShapes,
   contentBounds,
   convertShape,
   createShape,
@@ -8,15 +9,22 @@ import {
   Drawing,
   drawingToSvg,
   duplicateShape,
+  duplicateShapes,
   EMPTY_DRAWING,
   minArtboardSize,
+  moveShapes,
   moveShapeTo,
   nextShapeName,
+  removeShapes,
   resizeArtboard,
+  selectionBounds,
   setShapeOrientation,
   setShapeRatio,
   Shape,
   shapeGraphic,
+  shapeLines,
+  shapesTouching,
+  updateShapes,
 } from './drawing';
 
 const SIZE = { width: 800, height: 600 };
@@ -387,5 +395,97 @@ describe('drawingToSvg', () => {
     expect(drawingToSvg(drawing(), 'canvas', 'A & "B" <c>')).toContain(
       '<title>A &amp; &quot;B&quot; &lt;c></title>',
     );
+  });
+});
+
+describe('several shapes', () => {
+  /** Bottom first: a at 10–50, b at 60–80 across, and a free-form triangle c lower down. */
+  const d = drawing(
+    shape({ id: 'a' }),
+    shape({ id: 'b', rect: { x: 60, y: 10, width: 20, height: 30 } }),
+    shape({ id: 'c', kind: 'free', path: triangle() }),
+  );
+
+  it('restyles and removes them together', () => {
+    const red = updateShapes(d, ['a', 'c'], { fill: '#ff0000' });
+    expect(red.shapes.map((s) => s.fill)).toEqual(['#ff0000', DEFAULT_TEMPLATE.fill, '#ff0000']);
+
+    expect(ids(removeShapes(d, ['a', 'c']))).toEqual(['b']);
+  });
+
+  it('duplicates each just above its original', () => {
+    const result = duplicateShapes(d, ['a', 'b', 'nope']);
+
+    expect(result.ids).toHaveLength(2);
+    expect(ids(result.drawing)).toEqual(['a', result.ids[0], 'b', result.ids[1], 'c']);
+  });
+
+  it('moves them together, as far as all of them can go', () => {
+    const moved = moveShapes(d, ['a', 'b'], 30, 0);
+
+    // b's right edge, at 80, can only go 20 further.
+    expect(moved.shapes[0].rect.x).toBe(30);
+    expect(moved.shapes[1].rect.x).toBe(80);
+    expect(moved.shapes[2]).toBe(d.shapes[2]);
+  });
+
+  it('moves free-form shapes with them', () => {
+    const moved = moveShapes(d, ['a', 'c'], 0, 5);
+
+    expect(moved.shapes[0].rect.y).toBe(15);
+    expect(moved.shapes[2].path.nodes.map((n) => n.y)).toEqual([25, 30, 85]);
+  });
+
+  it("returns the same drawing when they can't move", () => {
+    expect(moveShapes(d, ['b'], 0, -20)).not.toBe(d);
+    expect(moveShapes(d, ['a', 'b'], 0, -20).shapes[0].rect.y).toBe(0);
+    expect(moveShapes(moveShapes(d, ['a'], -10, 0), ['a'], -5, 0).shapes[0].rect.x).toBe(0);
+    expect(moveShapes(d, [], 5, 5)).toBe(d);
+  });
+
+  it('finds the box around them', () => {
+    expect(selectionBounds(d, ['a', 'b'])).toEqual({ x: 10, y: 10, width: 70, height: 40 });
+    expect(selectionBounds(d, ['c'])).toEqual({ x: 20, y: 20, width: 50, height: 60 });
+    expect(selectionBounds(d, [])).toBeNull();
+  });
+
+  it('finds the shapes a marquee touches', () => {
+    expect(shapesTouching(d, { x: 45, y: 0, width: 20, height: 12 })).toEqual(['a', 'b']);
+    expect(shapesTouching(d, { x: 0, y: 70, width: 30, height: 30 })).toEqual(['c']);
+    expect(shapesTouching(d, { x: 85, y: 85, width: 10, height: 10 })).toEqual([]);
+  });
+
+  it("lists the other shapes' edges and centres to snap to", () => {
+    expect(shapeLines(d, ['a', 'c'])).toEqual({ xs: [60, 70, 80], ys: [10, 25, 40] });
+  });
+
+  describe('arranged', () => {
+    const four = drawing(
+      shape({ id: 'a' }),
+      shape({ id: 'b' }),
+      shape({ id: 'c' }),
+      shape({ id: 'd' }),
+    );
+
+    it('come to the front or go to the back in their own order', () => {
+      expect(ids(arrangeShapes(four, ['c', 'a'], 'front'))).toEqual(['b', 'd', 'a', 'c']);
+      expect(ids(arrangeShapes(four, ['d', 'b'], 'back'))).toEqual(['b', 'd', 'a', 'c']);
+    });
+
+    it('each move one step past a shape that is not moving', () => {
+      expect(ids(arrangeShapes(four, ['a', 'c'], 'forward'))).toEqual(['b', 'a', 'd', 'c']);
+      expect(ids(arrangeShapes(four, ['b', 'd'], 'backward'))).toEqual(['b', 'a', 'd', 'c']);
+    });
+
+    it('move up together when they are next to each other', () => {
+      expect(ids(arrangeShapes(four, ['a', 'b'], 'forward'))).toEqual(['c', 'a', 'b', 'd']);
+    });
+
+    it('stay at the top or bottom when already there', () => {
+      expect(ids(arrangeShapes(four, ['c', 'd'], 'forward'))).toEqual(['a', 'b', 'c', 'd']);
+      expect(arrangeShapes(four, ['c', 'd'], 'forward')).toBe(four);
+      expect(arrangeShapes(four, ['a', 'b'], 'back')).toBe(four);
+      expect(arrangeShapes(four, [], 'front')).toBe(four);
+    });
   });
 });

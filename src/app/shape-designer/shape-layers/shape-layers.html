@@ -1,7 +1,7 @@
 <div class="layers-header">
   <h3 class="layers-title">Layers</h3>
   @let pos = position();
-  <div class="layer-actions" role="toolbar" aria-label="Selected shape">
+  <div class="layer-actions" role="toolbar" aria-label="Selected shapes">
     <button
       mat-icon-button
       aria-label="Bring to front"
@@ -49,8 +49,8 @@
     </button>
     <button
       mat-icon-button
-      aria-label="Delete shape"
-      matTooltip="Delete shape (Delete)"
+      aria-label="Delete"
+      matTooltip="Delete (Delete)"
       [disabled]="!pos"
       (click)="delete.emit()"
     >
@@ -69,19 +69,10 @@
     (cdkDropListDropped)="drop($event)"
   >
     @for (shape of layers(); track shape.id) {
-      <li
-        class="layer"
-        cdkDrag
-        [class.selected]="shape.id === selected()"
-        [attr.data-layer]="shape.id"
-      >
+      @let selected = selectedIds().has(shape.id);
+      <li class="layer" cdkDrag [class.selected]="selected" [attr.data-layer]="shape.id">
         <mat-icon class="drag-handle" cdkDragHandle aria-hidden="true">drag_indicator</mat-icon>
-        <button
-          type="button"
-          class="layer-button"
-          [attr.aria-pressed]="shape.id === selected()"
-          (click)="selected.set(shape.id)"
-        >
+        <ng-template #preview>
           <svg class="thumb" aria-hidden="true" [attr.viewBox]="viewBox()">
             @if (background(); as background) {
               <rect
@@ -93,8 +84,38 @@
             <g shapeGraphics [shapes]="[shape]" [size]="size()"></g>
           </svg>
           <mat-icon class="kind-icon" aria-hidden="true">{{ kindIcon(shape.kind) }}</mat-icon>
-          <span class="layer-name">{{ shape.name }}</span>
-        </button>
+        </ng-template>
+
+        @if (renaming() === shape.id) {
+          <div class="layer-button editing">
+            <ng-container [ngTemplateOutlet]="preview" />
+            <input
+              #nameField
+              class="layer-rename"
+              type="text"
+              spellcheck="false"
+              autocomplete="off"
+              aria-label="Layer name"
+              [value]="shape.name"
+              (keydown.enter)="commitRename(shape, nameField)"
+              (keydown.escape)="cancelRename(shape.id)"
+              (blur)="commitRename(shape, nameField)"
+            />
+          </div>
+        } @else {
+          <button
+            type="button"
+            class="layer-button"
+            [attr.aria-pressed]="selected"
+            [title]="shape.name + ' (double-click or F2 to rename)'"
+            (click)="onLayerClick($event, shape.id)"
+            (dblclick)="startRename(shape.id)"
+            (keydown.f2)="startRename(shape.id)"
+          >
+            <ng-container [ngTemplateOutlet]="preview" />
+            <span class="layer-name">{{ shape.name }}</span>
+          </button>
+        }
       </li>
     }
   </ol>

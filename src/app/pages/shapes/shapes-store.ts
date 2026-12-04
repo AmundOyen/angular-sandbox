@@ -20,7 +20,7 @@ export const DRAWING_STORAGE_KEY = 'angular-sandbox.shapes.drawing';
 export class ShapesStore {
   readonly drawing = signal<Drawing>(restoreDrawing());
   readonly history = signal<DrawingHistory>(EMPTY_HISTORY);
-  readonly selected = signal<string | null>(null);
+  readonly selected = signal<readonly string[]>([]);
   readonly snap = signal(true);
   readonly fit = signal<DrawingFit>('canvas');
 

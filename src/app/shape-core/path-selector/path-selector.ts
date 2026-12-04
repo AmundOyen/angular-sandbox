@@ -36,14 +36,22 @@ import {
   setNodeType,
   nodeType,
   NodeType,
-  snapPoint,
-  SnapTargets,
+  pathBounds,
   snapTargets,
   svgPathData,
   translatePath,
   EMPTY_PATH,
 } from '../free-path';
 import { Point, Size } from '../rect';
+import {
+  AREA_LINES,
+  mergeTargets,
+  SNAP_DISTANCE,
+  snapPoint,
+  snapRect,
+  SnapTargets,
+  snapTolerance,
+} from '../snap';
 import { SliderField } from '../slider-field/slider-field';
 
 type Drag =
@@ -68,8 +76,6 @@ type MenuTarget =
   | { kind: 'segment'; index: number; t: number }
   | { kind: 'empty' };
 
-/** How close, in screen pixels, a point must be to a line to snap to it. */
-const SNAP_DISTANCE = 8;
 /**
  * How far, in screen pixels, a radius handle stays from its node at least, so a small radius
  * doesn't hide it under the node.
@@ -88,12 +94,14 @@ const BIG_STEP = 10;
  * Clicking the first node, double-clicking or pressing Enter closes the shape. Once closed,
  * nodes and handles can be dragged, the shape can be moved by dragging inside it, and the
  * context menu turns nodes sharp, smooth or rounded, sets a rounded corner's radius, mirrors handles, adds nodes on lines and deletes
- * nodes. Dragged points snap to the image's edges and centre and to other nodes unless snapping
- * is off or Alt is held.
+ * nodes. Dragged points snap to the image's edges and centre, to other nodes and to `snapLines`,
+ * and a dragged shape lines up its edges and centre with the same lines, unless snapping is off
+ * or Alt is held.
  *
  * Without `src` it is an overlay for editing a shape drawn by something else: it fills its host,
  * which its parent sizes and places, shows no shade, and once the shape is closed lets clicks
- * outside it through to what is below.
+ * outside it through to what is below. A press on the shape with Shift, Ctrl or Cmd held goes
+ * through too, so the page can use it to add to or take from a selection.
  */
 @Component({
   selector: 'app-path-selector',
@@ -111,6 +119,8 @@ export class PathSelector {
   /** The area's size in pixels, so rounded corners are circular however the area is shaped. */
   readonly imageSize = input<Size>({ width: 100, height: 100 });
   readonly snap = input(true);
+  /** More lines to snap to, such as the edges and centres of shapes around this one. */
+  readonly snapLines = input<SnapTargets | null>(null);
 
   /** The editor's width on screen, to keep radius handles clear of their nodes at any zoom. */
   private readonly stageWidth = signal(0);
@@ -246,7 +256,7 @@ export class PathSelector {
       event.preventDefault();
       return;
     }
-    const point = this.snapped(raw, snapTargets(this.path()), event);
+    const point = this.snapped(raw, this.targets(), event);
     const before = this.path();
     this.path.set(addNode(before, point));
     const index = before.nodes.length;
@@ -311,6 +321,9 @@ export class PathSelector {
     if (event.button !== 0 || this.drawing()) {
       return;
     }
+    if (!this.src() && (event.shiftKey || event.ctrlKey || event.metaKey)) {
+      return;
+    }
     event.stopPropagation();
     this.stage().nativeElement.focus({ preventScroll: true });
     this.selected.set(null);
@@ -323,7 +336,7 @@ export class PathSelector {
     const drag = this.drag;
     if (!drag) {
       if (this.drawing()) {
-        this.cursor.set(this.snapped(point, snapTargets(this.path()), event));
+        this.cursor.set(this.snapped(point, this.targets(), event));
       }
       return;
     }
@@ -336,7 +349,7 @@ export class PathSelector {
         break;
       case 'node': {
         const target = { x: point.x - drag.offset.x, y: point.y - drag.offset.y };
-        const snapped = this.snapped(target, snapTargets(this.path(), drag.index), event);
+        const snapped = this.snapped(target, this.targets(drag.index), event);
         this.path.set(moveNode(this.path(), drag.index, snapped));
         break;
       }
@@ -360,9 +373,11 @@ export class PathSelector {
         this.path.set(setRadius(this.path(), drag.index, radius));
         break;
       }
-      case 'shape':
-        this.path.set(translatePath(drag.start, point.x - drag.origin.x, point.y - drag.origin.y));
+      case 'shape': {
+        const moved = translatePath(drag.start, point.x - drag.origin.x, point.y - drag.origin.y);
+        this.path.set(this.snappedShape(moved, event));
         break;
+      }
     }
   }
 
@@ -555,19 +570,41 @@ export class PathSelector {
     return Math.hypot(((a.x - b.x) * box.width) / 100, ((a.y - b.y) * box.height) / 100) <= pixels;
   }
 
-  /** Snaps a point and shows the guides it lines up with, unless snapping is off or Alt is held. */
-  private snapped(point: Point, targets: SnapTargets, event: MouseEvent): Point {
+  /** What a node lines up with: the other nodes, the area and the extra lines. */
+  private targets(exclude?: number): SnapTargets {
+    return mergeTargets(snapTargets(this.path(), exclude), this.snapLines());
+  }
+
+  /** The tolerance for snapping, or null if snapping is off, Alt is held or nothing is shown. */
+  private snapTolerance(event: MouseEvent): Point | null {
     const box = this.stage().nativeElement.getBoundingClientRect();
     if (!this.snap() || event.altKey || !box.width || !box.height) {
       this.guides.set({ x: null, y: null });
+      return null;
+    }
+    return snapTolerance(box);
+  }
+
+  /** Snaps a point and shows the guides it lines up with, unless snapping is off or Alt is held. */
+  private snapped(point: Point, targets: SnapTargets, event: MouseEvent): Point {
+    const tolerance = this.snapTolerance(event);
+    if (!tolerance) {
       return point;
     }
-    const tolerance = {
-      x: (SNAP_DISTANCE / box.width) * 100,
-      y: (SNAP_DISTANCE / box.height) * 100,
-    };
     const result = snapPoint(point, targets, tolerance);
     this.guides.set({ x: result.guideX, y: result.guideY });
     return result.point;
+  }
+
+  /** Lines up the edges or centre of a shape being moved with the area and the extra lines. */
+  private snappedShape(path: FreePath, event: MouseEvent): FreePath {
+    const tolerance = this.snapTolerance(event);
+    const bounds = pathBounds(path, this.imageSize());
+    if (!tolerance || !bounds) {
+      return path;
+    }
+    const snap = snapRect(bounds, mergeTargets(AREA_LINES, this.snapLines()), tolerance);
+    this.guides.set({ x: snap.guideX, y: snap.guideY });
+    return translatePath(path, snap.dx, snap.dy);
   }
 }

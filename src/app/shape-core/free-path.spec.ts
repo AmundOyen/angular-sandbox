@@ -22,11 +22,11 @@ import {
   setMirrored,
   setRadius,
   setSmooth,
-  snapPoint,
   snapTargets,
   svgPathData,
   translatePath,
 } from './free-path';
+import { snapPoint } from './snap';
 
 /** A closed triangle with sharp corners. */
 function triangle(): FreePath {

@@ -22,6 +22,7 @@ describe('parseHexColor', () => {
     <app-color-field
       label="Fill"
       [value]="value()"
+      [mixed]="mixed()"
       (changing)="onChanging($event)"
       (changed)="changed = changed + 1"
     />
@@ -29,6 +30,7 @@ describe('parseHexColor', () => {
 })
 class Host {
   readonly value = signal<string | null>('#123456');
+  readonly mixed = signal(false);
   readonly changes: (string | null)[] = [];
   changed = 0;
 
@@ -104,5 +106,37 @@ describe('ColorField', () => {
     await fixture.whenStable();
     expect(host.changes).toEqual([null, '#123456']);
     expect(host.changed).toBe(2);
+  });
+
+  describe('for shapes of different colours', () => {
+    beforeEach(async () => {
+      host.mixed.set(true);
+      await fixture.whenStable();
+    });
+
+    it('says they are mixed instead of showing a colour', () => {
+      expect(hex().value).toBe('');
+      expect(hex().placeholder).toBe('Mixed');
+      expect(picker().classList).toContain('mixed');
+      expect(none().getAttribute('aria-pressed')).toBe('false');
+    });
+
+    it('turns all of them to no colour', async () => {
+      none().click();
+      await fixture.whenStable();
+
+      expect(host.changes).toEqual([null]);
+      expect(host.changed).toBe(1);
+    });
+
+    it('gives all of them a typed colour, even the one shown before', async () => {
+      hex().value = '#123456';
+      hex().dispatchEvent(new Event('change'));
+      await fixture.whenStable();
+
+      expect(host.changes).toEqual(['#123456']);
+      expect(host.changed).toBe(1);
+      expect(hex().value).toBe('');
+    });
   });
 });

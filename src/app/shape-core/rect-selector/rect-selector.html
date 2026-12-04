@@ -12,6 +12,31 @@
       <div class="shade-hole" [class.round]="round()" [style]="box()"></div>
     </div>
   }
+  @let guide = guides();
+  @if (guide.x !== null || guide.y !== null) {
+    <svg class="guides" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+      @if (guide.x !== null) {
+        <line
+          class="guide"
+          vector-effect="non-scaling-stroke"
+          [attr.x1]="guide.x"
+          [attr.x2]="guide.x"
+          y1="0"
+          y2="100"
+        />
+      }
+      @if (guide.y !== null) {
+        <line
+          class="guide"
+          vector-effect="non-scaling-stroke"
+          x1="0"
+          x2="100"
+          [attr.y1]="guide.y"
+          [attr.y2]="guide.y"
+        />
+      }
+    </svg>
+  }
   <div
     #selection
     class="selection"
