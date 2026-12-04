@@ -1,0 +1,22 @@
+@if (mode() === 'crop') {
+  @if (crop(); as crop) {
+    <div
+      class="masked-crop"
+      [class.round]="mask().shape === 'circle'"
+      [style.--crop-aspect]="crop.aspectRatio"
+      [style.clip-path]="crop.clipPath"
+    >
+      <img
+        [src]="src()"
+        [alt]="alt()"
+        [style.width]="crop.width"
+        [style.left]="crop.left"
+        [style.top]="crop.top"
+      />
+    </div>
+  } @else {
+    <ng-content />
+  }
+} @else {
+  <img class="masked-clip" [src]="src()" [alt]="alt()" [style.clip-path]="clipPath()" />
+}

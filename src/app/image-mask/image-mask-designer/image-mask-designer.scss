@@ -1,0 +1,95 @@
+:host {
+  display: block;
+  container: designer / inline-size;
+}
+
+.hint {
+  color: var(--mat-sys-on-surface-variant);
+  margin: 0 0 12px;
+}
+
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 12px;
+
+  mat-button-toggle-group {
+    max-width: 100%;
+    overflow-x: auto;
+  }
+
+  mat-slide-toggle {
+    align-self: center;
+    margin-left: 4px;
+  }
+}
+
+.history-tools {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+// One line of fixed height whatever the node type, so the image below never moves.
+.node-tools {
+  box-sizing: border-box;
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 12px;
+  height: 56px;
+  margin-bottom: 12px;
+  padding: 0 8px 0 12px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  white-space: nowrap;
+  border-radius: var(--mat-sys-corner-medium);
+  background-color: var(--mat-sys-surface-container);
+
+  > * {
+    flex: none;
+  }
+
+  app-radius-slider {
+    flex: 0 1 auto;
+    min-width: 0;
+  }
+
+  &.hidden {
+    visibility: hidden;
+  }
+
+  mat-button-toggle-group {
+    --mat-button-toggle-height: 40px;
+  }
+}
+
+.node-name {
+  font: var(--mat-sys-label-large);
+  color: var(--mat-sys-on-surface-variant);
+  font-variant-numeric: tabular-nums;
+}
+
+// Narrow designers show the node types as icons; each keeps its name as a tooltip.
+@container designer (max-width: 800px) {
+  .type-label {
+    display: none;
+  }
+}
+
+// Phones: the node name is still the toolbar's accessible name.
+@container designer (max-width: 480px) {
+  .node-name {
+    display: none;
+  }
+
+  .node-tools {
+    gap: 8px;
+  }
+}
+
+.readout {
+  color: var(--mat-sys-on-surface-variant);
+  font-variant-numeric: tabular-nums;
+}

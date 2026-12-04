@@ -86,101 +86,11 @@ h3 {
   }
 }
 
-.toolbar {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin-bottom: 12px;
-
-  mat-button-toggle-group {
-    max-width: 100%;
-    overflow-x: auto;
-  }
-}
-
-.history-tools {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-}
-
-.toolbar mat-slide-toggle {
-  align-self: center;
-  margin-left: 4px;
-}
-
 .empty-preview {
   margin: 0;
   padding: 32px 0;
   text-align: center;
   color: var(--mat-sys-on-surface-variant);
-}
-
-.editor {
-  container: editor / inline-size;
-}
-
-// One line of fixed height whatever the node type, so the image below never moves.
-.node-tools {
-  box-sizing: border-box;
-  display: flex;
-  flex-wrap: nowrap;
-  align-items: center;
-  gap: 12px;
-  height: 56px;
-  margin-bottom: 12px;
-  padding: 0 8px 0 12px;
-  overflow-x: auto;
-  overflow-y: hidden;
-  white-space: nowrap;
-  border-radius: var(--mat-sys-corner-medium);
-  background-color: var(--mat-sys-surface-container);
-
-  > * {
-    flex: none;
-  }
-
-  app-radius-slider {
-    flex: 0 1 auto;
-    min-width: 0;
-  }
-
-  &.hidden {
-    visibility: hidden;
-  }
-
-  mat-button-toggle-group {
-    --mat-button-toggle-height: 40px;
-  }
-}
-
-// Narrow editors show the node types as icons; each keeps its name as a tooltip.
-@container editor (max-width: 800px) {
-  .type-label {
-    display: none;
-  }
-}
-
-// Phones: the node name is still the toolbar's accessible name.
-@container editor (max-width: 480px) {
-  .node-name {
-    display: none;
-  }
-
-  .node-tools {
-    gap: 8px;
-  }
-}
-
-.node-name {
-  font: var(--mat-sys-label-large);
-  color: var(--mat-sys-on-surface-variant);
-  font-variant-numeric: tabular-nums;
-}
-
-.readout {
-  color: var(--mat-sys-on-surface-variant);
-  font-variant-numeric: tabular-nums;
 }
 
 .preview-frame {
@@ -192,31 +102,6 @@ h3 {
     repeating-conic-gradient(var(--mat-sys-surface-container-high) 0 25%, transparent 0 50%) 0 0 /
       16px 16px,
     var(--mat-sys-surface-container-lowest);
-}
-
-.masked-crop {
-  position: relative;
-  overflow: hidden;
-  aspect-ratio: var(--crop-aspect);
-  // Same height cap as the clipped image: a tall crop gets narrower instead of taller.
-  max-width: calc(60vh * var(--crop-aspect));
-  margin-inline: auto;
-
-  img {
-    position: absolute;
-    max-width: none;
-  }
-
-  &.round {
-    border-radius: 50%;
-  }
-}
-
-.masked-clip {
-  display: block;
-  max-width: 100%;
-  max-height: 60vh;
-  margin-inline: auto;
 }
 
 .css-header {

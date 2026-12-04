@@ -9,6 +9,15 @@
   (change)="onFileSelected($event)"
 />
 
+<input
+  #maskInput
+  type="file"
+  accept="application/json,.json"
+  hidden
+  data-testid="mask-input"
+  (change)="onMaskSelected($event)"
+/>
+
 @if (store.loading()) {
   <mat-progress-bar mode="indeterminate" />
 }
@@ -26,6 +35,14 @@
     <span class="file-name">{{ image.name }}</span>
     <span class="file-size">{{ image.width }} × {{ image.height }} px</span>
     <span class="spacer"></span>
+    <button mat-button matTooltip="Load a mask saved as JSON" (click)="maskInput.click()">
+      <mat-icon>upload</mat-icon>
+      Import mask
+    </button>
+    <button mat-button matTooltip="Save the mask as JSON" (click)="exportMask(image.name)">
+      <mat-icon>download</mat-icon>
+      Export mask
+    </button>
     <button mat-button (click)="fileInput.click()">
       <mat-icon>swap_horiz</mat-icon>
       Replace
@@ -39,185 +56,14 @@
   <div class="layout">
     <section class="editor" aria-labelledby="editor-heading">
       <h2 id="editor-heading">Visible area</h2>
-      @if (free()) {
-        <p class="hint">
-          Click to add nodes and drag while clicking to curve them; click the first node or press
-          Enter to close the shape. Drag nodes, handles or the shape itself, and right-click for
-          more. Hold Alt to drag without snapping.
-        </p>
-      } @else {
-        <p class="hint">
-          Drag outside the area to draw a new one, drag inside it to move it, or drag a handle to
-          resize it.
-        </p>
-      }
-
-      <div class="toolbar">
-        <mat-button-toggle-group
-          aria-label="Shape"
-          [value]="store.shape()"
-          (change)="store.setShape($event.value)"
-        >
-          @for (shape of shapeOptions; track shape.id) {
-            <mat-button-toggle [value]="shape.id">
-              <mat-icon>{{ shape.icon }}</mat-icon>
-              {{ shape.label }}
-            </mat-button-toggle>
-          }
-        </mat-button-toggle-group>
-
-        <div class="history-tools">
-          <button
-            mat-icon-button
-            matTooltip="Undo (Ctrl+Z)"
-            aria-label="Undo"
-            [disabled]="!store.canUndo()"
-            (click)="store.undo()"
-          >
-            <mat-icon>undo</mat-icon>
-          </button>
-          <button
-            mat-icon-button
-            matTooltip="Redo (Ctrl+Shift+Z)"
-            aria-label="Redo"
-            [disabled]="!store.canRedo()"
-            (click)="store.redo()"
-          >
-            <mat-icon>redo</mat-icon>
-          </button>
-        </div>
-
-        @if (free()) {
-          <mat-slide-toggle [checked]="store.snap()" (change)="store.snap.set($event.checked)">
-            Snap
-          </mat-slide-toggle>
-        } @else {
-          <mat-button-toggle-group
-            aria-label="Aspect ratio"
-            [value]="store.ratio().id"
-            (change)="store.setRatio($event.value)"
-          >
-            @for (preset of ratioPresets; track preset.id) {
-              <mat-button-toggle [value]="preset.id">{{ preset.label }}</mat-button-toggle>
-            }
-          </mat-button-toggle-group>
-
-          @if (store.orientable()) {
-            <mat-button-toggle-group
-              aria-label="Orientation"
-              [value]="store.orientation()"
-              (change)="store.setOrientation($event.value)"
-            >
-              @for (orientation of orientationOptions; track orientation.id) {
-                <mat-button-toggle [value]="orientation.id">
-                  <mat-icon>{{ orientation.icon }}</mat-icon>
-                  {{ orientation.label }}
-                </mat-button-toggle>
-              }
-            </mat-button-toggle-group>
-          }
-        }
-      </div>
-
-      @if (free()) {
-        <!-- Always takes its space in Free form, so selecting a node doesn't move the image. -->
-        <div
-          class="node-tools"
-          role="toolbar"
-          [attr.aria-label]="selected() ? nodeName() : 'Selected node'"
-          [class.hidden]="!selected()"
-          [attr.aria-hidden]="selected() ? null : true"
-        >
-          @if (selected(); as sel) {
-            <span class="node-name" aria-hidden="true">{{ nodeName() }}</span>
-            <mat-button-toggle-group
-              aria-label="Node type"
-              [value]="sel.type"
-              (change)="setSelectedType($event.value)"
-            >
-              @for (type of nodeTypes; track type.id) {
-                <mat-button-toggle [value]="type.id" [aria-label]="type.label" [matTooltip]="type.label">
-                  <mat-icon>{{ type.icon }}</mat-icon>
-                  <span class="type-label">{{ type.label }}</span>
-                </mat-button-toggle>
-              }
-            </mat-button-toggle-group>
-            @if (sel.type === 'smooth') {
-              <mat-slide-toggle
-                [checked]="sel.node.mirrored"
-                (change)="setSelectedMirrored($event.checked)"
-              >
-                Mirror handles
-              </mat-slide-toggle>
-            }
-            @if (sel.type === 'rounded') {
-              <app-radius-slider
-                class="inline"
-                [value]="sel.node.radius ?? 0"
-                [max]="maxRadius()"
-                (changing)="previewRadius(sel.index, $event)"
-                (changed)="commitRadius()"
-              />
-            }
-            @if (sel.canClose) {
-              <button mat-stroked-button (click)="closeShape()">
-                <mat-icon>check</mat-icon>
-                Close shape
-              </button>
-            }
-            <!-- A disabled button shows no tooltip, so the wrapper explains why. -->
-            <span
-              [matTooltip]="sel.canDelete ? 'Delete node (Delete)' : 'A shape needs at least 3 nodes'"
-            >
-              <button
-                mat-icon-button
-                aria-label="Delete node"
-                [disabled]="!sel.canDelete"
-                (click)="deleteSelected()"
-              >
-                <mat-icon>delete</mat-icon>
-              </button>
-            </span>
-          }
-        </div>
-      }
-
-      @if (free()) {
-        <app-path-selector
-          [src]="image.url"
-          [alt]="image.name"
-          [imageSize]="imageSize()"
-          [snap]="store.snap()"
-          [canUndo]="store.canUndo()"
-          [canRedo]="store.canRedo()"
-          [(path)]="store.path"
-          [(selected)]="selectedNode"
-          (edited)="store.recordPathEdit($event)"
-          (undo)="store.undo()"
-          (redo)="store.redo()"
-        />
-      } @else {
-        <app-rect-selector
-          [src]="image.url"
-          [alt]="image.name"
-          [ratio]="store.percentRatio()"
-          [round]="store.shape() === 'circle'"
-          [(rect)]="store.rect"
-          (edited)="store.recordRectEdit($event)"
-          (undo)="store.undo()"
-          (redo)="store.redo()"
-        />
-      }
-
-      @if (pixels(); as px) {
-        <p class="readout" aria-live="polite">
-          x {{ px.x }}, y {{ px.y }} · {{ px.width }} × {{ px.height }} px{{
-            free() ? ' · ' + store.path().nodes.length + ' nodes' : ''
-          }}
-        </p>
-      } @else if (free()) {
-        <p class="readout" aria-live="polite">Add at least 3 nodes to make a shape.</p>
-      }
+      <image-mask-designer
+        [src]="image.url"
+        [alt]="image.name"
+        [imageSize]="image"
+        [(mask)]="store.mask"
+        [(history)]="store.history"
+        [(snap)]="store.snap"
+      />
     </section>
 
     <section class="preview" aria-labelledby="preview-heading">
@@ -226,40 +72,22 @@
       <mat-button-toggle-group
         aria-label="Mask mode"
         [value]="store.mode()"
-        (change)="setMode($event.value)"
+        (change)="store.mode.set($event.value)"
       >
         <mat-button-toggle value="crop">Crop</mat-button-toggle>
         <mat-button-toggle value="clip">Clip in place</mat-button-toggle>
       </mat-button-toggle-group>
 
       <div class="preview-frame">
-        @if (store.mode() === 'crop') {
-          @if (crop(); as crop) {
-            <div
-              class="masked-crop"
-              [class.round]="store.shape() === 'circle'"
-              [style.--crop-aspect]="crop.aspectRatio"
-              [style.clip-path]="crop.clipPath"
-            >
-              <img
-                [src]="image.url"
-                [alt]="image.name"
-                [style.width]="crop.width"
-                [style.left]="crop.left"
-                [style.top]="crop.top"
-              />
-            </div>
-          } @else {
-            <p class="empty-preview">The preview appears once the shape has 3 nodes.</p>
-          }
-        } @else {
-          <img
-            class="masked-clip"
-            [src]="image.url"
-            [alt]="image.name"
-            [style.clip-path]="clipPath()"
-          />
-        }
+        <masked-image
+          [src]="image.url"
+          [alt]="image.name"
+          [imageSize]="image"
+          [mask]="store.mask()"
+          [mode]="store.mode()"
+        >
+          <p class="empty-preview">The preview appears once the shape has 3 nodes.</p>
+        </masked-image>
       </div>
 
       <div class="css-header">
