@@ -230,6 +230,8 @@ describe('ImageMask', () => {
         element.querySelector('.toolbar app-radius-slider input[type="range"]') as HTMLInputElement;
       const node = (i: number) =>
         element.querySelector(`app-path-selector .node[data-node="${i}"]`) as HTMLElement;
+      const toolbarNumber = () =>
+        element.querySelector('.toolbar .radius-number') as HTMLInputElement;
 
       // A sharp node has no radius to set.
       node(1).dispatchEvent(new FocusEvent('focus'));
@@ -242,9 +244,7 @@ describe('ImageMask', () => {
         nodes: path.nodes.map((n, i) => (i === 1 ? { ...n, radius: 40 } : n)),
       });
       await fixture.whenStable();
-      expect(element.querySelector('.toolbar .radius-label')?.textContent).toContain(
-        'Radius 40 px',
-      );
+      expect(toolbarNumber().value).toBe('40');
       const before = store.path();
 
       // The shape and label follow the slider while dragging, and the slide is one undo step.
@@ -253,9 +253,7 @@ describe('ImageMask', () => {
       slider.dispatchEvent(new Event('input'));
       await fixture.whenStable();
       expect(store.path().nodes[1].radius).toBe(60);
-      expect(element.querySelector('.toolbar .radius-label')?.textContent).toContain(
-        'Radius 60 px',
-      );
+      expect(toolbarNumber().value).toBe('60');
       slider.value = '80';
       slider.dispatchEvent(new Event('input'));
       slider.dispatchEvent(new Event('change'));

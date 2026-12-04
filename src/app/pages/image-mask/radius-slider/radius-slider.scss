@@ -3,14 +3,14 @@
   flex-direction: column;
 }
 
-// Label and slider side by side, for a toolbar.
+// Label, slider and field side by side, for a toolbar.
 :host(.inline) {
   flex-direction: row;
   align-items: center;
   gap: 4px;
 
   mat-slider {
-    width: 180px;
+    width: 160px;
   }
 }
 
@@ -18,5 +18,47 @@
   font: var(--mat-sys-label-large);
   color: var(--mat-sys-on-surface-variant);
   white-space: nowrap;
+}
+
+.controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+
+  mat-slider {
+    flex: 1 1 auto;
+    min-width: 120px;
+  }
+}
+
+.number {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font: var(--mat-sys-body-medium);
+  color: var(--mat-sys-on-surface-variant);
+}
+
+.radius-number {
+  box-sizing: border-box;
+  width: 72px;
+  height: 36px;
+  padding: 0 8px;
+  border: 1px solid var(--mat-sys-outline);
+  border-radius: var(--mat-sys-corner-extra-small);
+  background: transparent;
+  color: var(--mat-sys-on-surface);
+  font: var(--mat-sys-body-large);
   font-variant-numeric: tabular-nums;
+  text-align: right;
+
+  &:hover {
+    border-color: var(--mat-sys-on-surface);
+  }
+
+  &:focus {
+    outline: 2px solid var(--mat-sys-primary);
+    outline-offset: -1px;
+    border-color: transparent;
+  }
 }
