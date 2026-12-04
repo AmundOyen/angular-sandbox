@@ -630,6 +630,21 @@ export function setRadius(path: FreePath, index: number, radius: number): FreePa
   return updateNode(path, index, { smooth: false, radius: value, handleIn: ZERO, handleOut: ZERO });
 }
 
+/**
+ * Turns a node sharp, smooth or rounded. A smooth node gets handles along its neighbours, and a
+ * rounded one starts with {@link defaultRadius}.
+ */
+export function setNodeType(path: FreePath, index: number, type: NodeType, size: Size): FreePath {
+  switch (type) {
+    case 'smooth':
+      return setSmooth(path, index, true);
+    case 'sharp':
+      return setRadius(setSmooth(path, index, false), index, 0);
+    case 'rounded':
+      return setRadius(path, index, defaultRadius(path, index, size));
+  }
+}
+
 /** A radius to start a rounded node with: a quarter of its shorter neighbouring line. */
 export function defaultRadius(path: FreePath, index: number, size: Size): number {
   const node = path.nodes[index];

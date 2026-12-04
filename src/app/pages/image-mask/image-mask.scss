@@ -116,6 +116,28 @@ h3 {
   color: var(--mat-sys-on-surface-variant);
 }
 
+.node-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin-bottom: 12px;
+  padding: 4px 8px 4px 12px;
+  border-radius: var(--mat-sys-corner-medium);
+  background-color: var(--mat-sys-surface-container);
+
+  mat-button-toggle-group {
+    max-width: 100%;
+    overflow-x: auto;
+  }
+}
+
+.node-name {
+  font: var(--mat-sys-label-large);
+  color: var(--mat-sys-on-surface-variant);
+  font-variant-numeric: tabular-nums;
+}
+
 .readout {
   color: var(--mat-sys-on-surface-variant);
   font-variant-numeric: tabular-nums;

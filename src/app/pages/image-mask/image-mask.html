@@ -91,15 +91,6 @@
           <mat-slide-toggle [checked]="store.snap()" (change)="store.snap.set($event.checked)">
             Snap
           </mat-slide-toggle>
-          @if (selectedRounded(); as rounded) {
-            <app-radius-slider
-              class="inline"
-              [value]="rounded.radius"
-              [max]="maxRadius()"
-              (changing)="previewRadius(rounded.index, $event)"
-              (changed)="commitRadius()"
-            />
-          }
         } @else {
           <mat-button-toggle-group
             aria-label="Aspect ratio"
@@ -127,6 +118,60 @@
           }
         }
       </div>
+
+      @if (selected(); as sel) {
+        <div class="node-tools" role="toolbar" aria-label="Selected node">
+          <span class="node-name">Node {{ sel.index + 1 }} of {{ sel.count }}</span>
+          <mat-button-toggle-group
+            aria-label="Node type"
+            [value]="sel.type"
+            (change)="setSelectedType($event.value)"
+          >
+            @for (type of nodeTypes; track type.id) {
+              <mat-button-toggle [value]="type.id">
+                <mat-icon>{{ type.icon }}</mat-icon>
+                {{ type.label }}
+              </mat-button-toggle>
+            }
+          </mat-button-toggle-group>
+          @if (sel.type === 'smooth') {
+            <mat-slide-toggle
+              [checked]="sel.node.mirrored"
+              (change)="setSelectedMirrored($event.checked)"
+            >
+              Mirror handles
+            </mat-slide-toggle>
+          }
+          @if (sel.type === 'rounded') {
+            <app-radius-slider
+              class="inline"
+              [value]="sel.node.radius ?? 0"
+              [max]="maxRadius()"
+              (changing)="previewRadius(sel.index, $event)"
+              (changed)="commitRadius()"
+            />
+          }
+          @if (sel.canClose) {
+            <button mat-stroked-button (click)="closeShape()">
+              <mat-icon>check</mat-icon>
+              Close shape
+            </button>
+          }
+          <!-- A disabled button shows no tooltip, so the wrapper explains why. -->
+          <span
+            [matTooltip]="sel.canDelete ? 'Delete node (Delete)' : 'A shape needs at least 3 nodes'"
+          >
+            <button
+              mat-icon-button
+              aria-label="Delete node"
+              [disabled]="!sel.canDelete"
+              (click)="deleteSelected()"
+            >
+              <mat-icon>delete</mat-icon>
+            </button>
+          </span>
+        </div>
+      }
 
       @if (free()) {
         <app-path-selector
