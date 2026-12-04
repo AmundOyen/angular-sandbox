@@ -4,7 +4,10 @@ import { MatButtonModule } from '@angular/material/button';
 import { MatButtonToggleModule } from '@angular/material/button-toggle';
 import { MatIconModule } from '@angular/material/icon';
 import { MatProgressBarModule } from '@angular/material/progress-bar';
+import { MatSlideToggleModule } from '@angular/material/slide-toggle';
 import { MatSnackBar } from '@angular/material/snack-bar';
+import { MatTooltipModule } from '@angular/material/tooltip';
+import { cssShape, freeMaskCss, pathBounds } from './free-path';
 import { ImageMaskStore } from './image-mask-store';
 import {
   clipPath,
@@ -15,6 +18,7 @@ import {
   RATIO_PRESETS,
   SHAPE_OPTIONS,
 } from './mask';
+import { PathSelector } from './path-selector/path-selector';
 import { RectSelector } from './rect-selector/rect-selector';
 
 @Component({
@@ -24,6 +28,9 @@ import { RectSelector } from './rect-selector/rect-selector';
     MatButtonToggleModule,
     MatIconModule,
     MatProgressBarModule,
+    MatSlideToggleModule,
+    MatTooltipModule,
+    PathSelector,
     RectSelector,
   ],
   selector: 'app-image-mask',
@@ -39,25 +46,51 @@ export class ImageMask {
   protected readonly orientationOptions = ORIENTATION_OPTIONS;
   protected readonly dragOver = signal(false);
 
-  protected readonly clipPath = computed(() => clipPath(this.store.rect(), this.store.shape()));
+  protected readonly free = computed(() => this.store.shape() === 'free');
+
+  /** The area the mask covers: the rectangle, or the box around the free-form shape. */
+  protected readonly area = computed(() =>
+    this.free() ? pathBounds(this.store.path()) : this.store.rect(),
+  );
+
+  protected readonly clipPath = computed(() =>
+    this.free() ? cssShape(this.store.path()) : clipPath(this.store.rect(), this.store.shape()),
+  );
 
   protected readonly crop = computed(() => {
     const image = this.store.image();
-    return image ? cropStyles(this.store.rect(), image.width, image.height) : null;
+    const area = this.area();
+    if (!image || !area) {
+      return null;
+    }
+    return {
+      ...cropStyles(area, image.width, image.height),
+      // A free-form shape is cut out of its bounding box after scaling it to fill the frame.
+      clipPath: this.free() ? cssShape(this.store.path(), area) : null,
+    };
   });
 
   protected readonly css = computed(() => {
     const image = this.store.image();
-    return image
-      ? maskCss(this.store.mode(), this.store.rect(), image.width, image.height, this.store.shape())
-      : '';
+    if (!image) {
+      return '';
+    }
+    return this.free()
+      ? freeMaskCss(this.store.mode(), this.store.path(), image.width, image.height)
+      : maskCss(
+          this.store.mode(),
+          this.store.rect(),
+          image.width,
+          image.height,
+          this.store.shape(),
+        );
   });
 
   /** The selection in image pixels, for the readout under the editor. */
   protected readonly pixels = computed(() => {
     const image = this.store.image();
-    const rect = this.store.rect();
-    if (!image) {
+    const rect = this.area();
+    if (!image || !rect) {
       return null;
     }
     return {

@@ -1,0 +1,186 @@
+<div
+  #stage
+  class="stage"
+  tabindex="0"
+  role="group"
+  [class.drawing]="drawing()"
+  [attr.aria-label]="
+    drawing()
+      ? 'Free-form shape. Click to add nodes, press Enter to close the shape.'
+      : 'Free-form shape. Tab to a node; arrow keys move it, Delete removes it. Ctrl+Z undoes.'
+  "
+  [matContextMenuTriggerFor]="menu"
+  (pointerdown)="onStagePointerDown($event)"
+  (pointermove)="onPointerMove($event)"
+  (pointerup)="onPointerUp()"
+  (pointercancel)="onPointerUp()"
+  (pointerleave)="onPointerLeave()"
+  (dblclick)="onDoubleClick()"
+  (contextmenu)="onContextMenu($event)"
+  (keydown)="onKeydown($event)"
+>
+  <img [src]="src()" [alt]="alt()" draggable="false" />
+
+  <!-- The shade stays inside the image even where a curve bulges past its edge. -->
+  <svg class="shade-layer" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+    @if (shade()) {
+      <path class="shade" fill-rule="evenodd" [attr.d]="shade()" />
+    }
+  </svg>
+
+  <svg class="overlay" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+    @if (shade()) {
+      <path class="fill" [attr.d]="outline()" (pointerdown)="startMoveShape($event)" />
+    }
+    <path class="outline" vector-effect="non-scaling-stroke" [attr.d]="outline()" />
+    @for (segment of segmentData(); track $index) {
+      <path
+        class="segment"
+        vector-effect="non-scaling-stroke"
+        [attr.data-segment]="$index"
+        [attr.d]="segment"
+      />
+    }
+    @if (rubberBand(); as band) {
+      <line
+        class="rubber-band"
+        vector-effect="non-scaling-stroke"
+        [attr.x1]="band.x1"
+        [attr.y1]="band.y1"
+        [attr.x2]="band.x2"
+        [attr.y2]="band.y2"
+      />
+    }
+    @for (item of nodes(); track item.index) {
+      @if (item.node.smooth) {
+        <line
+          class="handle-line"
+          vector-effect="non-scaling-stroke"
+          [attr.x1]="item.in.x"
+          [attr.y1]="item.in.y"
+          [attr.x2]="item.out.x"
+          [attr.y2]="item.out.y"
+        />
+      }
+    }
+    @if (guides().x !== null) {
+      <line
+        class="guide"
+        vector-effect="non-scaling-stroke"
+        [attr.x1]="guides().x"
+        [attr.x2]="guides().x"
+        y1="0"
+        y2="100"
+      />
+    }
+    @if (guides().y !== null) {
+      <line
+        class="guide"
+        vector-effect="non-scaling-stroke"
+        x1="0"
+        x2="100"
+        [attr.y1]="guides().y"
+        [attr.y2]="guides().y"
+      />
+    }
+  </svg>
+
+  @for (item of nodes(); track item.index) {
+    @if (item.node.smooth) {
+      @for (side of sides; track side) {
+        <span
+          class="knob"
+          [attr.data-node]="item.index"
+          [attr.data-side]="side"
+          [style.left.%]="item[side].x"
+          [style.top.%]="item[side].y"
+          (pointerdown)="startHandle($event, item.index, side)"
+        ></span>
+      }
+    }
+  }
+
+  @for (item of nodes(); track item.index) {
+    <span
+      class="node"
+      tabindex="0"
+      role="button"
+      [attr.aria-label]="item.label"
+      [attr.data-node]="item.index"
+      [class.smooth]="item.node.smooth"
+      [class.selected]="selected() === item.index"
+      [class.closable]="canClose() && item.index === 0"
+      [style.left.%]="item.node.x"
+      [style.top.%]="item.node.y"
+      (focus)="selected.set(item.index)"
+      (pointerdown)="startNode($event, item.index)"
+    ></span>
+  }
+</div>
+
+<mat-menu #menu="matMenu">
+  <ng-template matMenuContent>
+    @let target = menuTarget();
+    @if (target.kind === 'node') {
+      @if (menuNode(); as node) {
+        @let index = target.index;
+        @if (node.smooth) {
+          <button mat-menu-item (click)="setSmooth(index, false)">
+            <mat-icon>change_history</mat-icon>
+            <span>Make sharp</span>
+          </button>
+          <button
+            mat-menu-item
+            role="menuitemcheckbox"
+            [attr.aria-checked]="node.mirrored"
+            (click)="setMirrored(index, !node.mirrored)"
+          >
+            <mat-icon>{{ node.mirrored ? 'check_box' : 'check_box_outline_blank' }}</mat-icon>
+            <span>Mirror handles</span>
+          </button>
+        } @else {
+          <button mat-menu-item (click)="setSmooth(index, true)">
+            <mat-icon>line_curve</mat-icon>
+            <span>Make smooth</span>
+          </button>
+        }
+        @if (canClose() && index === 0) {
+          <button mat-menu-item (click)="closeShape()">
+            <mat-icon>check</mat-icon>
+            <span>Close shape</span>
+          </button>
+        }
+        <mat-divider />
+        <button mat-menu-item [disabled]="!canDelete()" (click)="deleteNode(index)">
+          <mat-icon>delete</mat-icon>
+          <span>{{ canDelete() ? 'Delete node' : 'A shape needs ' + minNodes + ' nodes' }}</span>
+        </button>
+      }
+    } @else if (target.kind === 'segment') {
+      <button mat-menu-item (click)="insertNode(target.index, target.t)">
+        <mat-icon>add_circle</mat-icon>
+        <span>Add node here</span>
+      </button>
+    } @else {
+      @if (drawing()) {
+        <button mat-menu-item [disabled]="!canClose()" (click)="closeShape()">
+          <mat-icon>check</mat-icon>
+          <span>Close shape</span>
+        </button>
+      }
+      <button mat-menu-item [disabled]="path().nodes.length === 0" (click)="clear()">
+        <mat-icon>ink_eraser</mat-icon>
+        <span>Clear shape</span>
+      </button>
+      <mat-divider />
+      <button mat-menu-item [disabled]="!canUndo()" (click)="undo.emit()">
+        <mat-icon>undo</mat-icon>
+        <span>Undo</span>
+      </button>
+      <button mat-menu-item [disabled]="!canRedo()" (click)="redo.emit()">
+        <mat-icon>redo</mat-icon>
+        <span>Redo</span>
+      </button>
+    }
+  </ng-template>
+</mat-menu>

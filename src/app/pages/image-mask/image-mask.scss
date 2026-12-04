@@ -98,6 +98,23 @@ h3 {
   }
 }
 
+.free-tools {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+
+  mat-slide-toggle {
+    margin-left: 12px;
+  }
+}
+
+.empty-preview {
+  margin: 0;
+  padding: 32px 0;
+  text-align: center;
+  color: var(--mat-sys-on-surface-variant);
+}
+
 .readout {
   color: var(--mat-sys-on-surface-variant);
   font-variant-numeric: tabular-nums;

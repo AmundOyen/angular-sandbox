@@ -133,6 +133,98 @@ describe('ImageMask', () => {
     expect(element.querySelector('.readout')?.textContent).toContain('320 × 213 px');
   });
 
+  describe('free form', () => {
+    it('starts from the current rectangle and hides the ratio options', async () => {
+      await selectFile(png());
+      store.setShape('free');
+      await fixture.whenStable();
+
+      expect(element.querySelector('app-path-selector')).toBeTruthy();
+      expect(element.querySelector('app-rect-selector')).toBeNull();
+      expect(element.querySelector('[aria-label="Aspect ratio"]')).toBeNull();
+      expect(store.path().nodes.map((n) => [n.x, n.y])).toEqual([
+        [10, 10],
+        [90, 10],
+        [90, 90],
+        [10, 90],
+      ]);
+      expect(element.querySelector('.readout')?.textContent).toContain('640 × 320 px · 4 nodes');
+    });
+
+    it('starts from the ellipse when switching from a circle', async () => {
+      await selectFile(png());
+      store.setShape('circle');
+      store.setShape('free');
+      expect(store.path().nodes.every((n) => n.smooth)).toBe(true);
+    });
+
+    it('keeps the free-form shape when switching away and back', async () => {
+      await selectFile(png());
+      store.setShape('free');
+      const path = store.path();
+      store.setShape('rect');
+      store.setShape('free');
+      expect(store.path()).toBe(path);
+    });
+
+    it('clips with a CSS shape and crops to its bounding box', async () => {
+      await selectFile(png());
+      store.setShape('free');
+      store.editPath({ ...store.path(), nodes: store.path().nodes.slice(0, 3) });
+      await fixture.whenStable();
+
+      expect(element.querySelector('.css')?.textContent).toContain(
+        'clip-path: shape(from 0% 0%, line to 100% 0%, line to 100% 100%, close);',
+      );
+      store.mode.set('clip');
+      await fixture.whenStable();
+      expect(element.querySelector('.css')?.textContent).toContain(
+        'clip-path: shape(from 10% 10%, line to 90% 10%, line to 90% 90%, close);',
+      );
+    });
+
+    it('asks for more nodes until there is a shape', async () => {
+      await selectFile(png());
+      store.setShape('free');
+      store.editPath({ nodes: [], closed: false });
+      await fixture.whenStable();
+
+      expect(element.querySelector('.readout')?.textContent).toContain('at least 3 nodes');
+      expect(element.querySelector('.empty-preview')).toBeTruthy();
+      expect(element.querySelector('.css')?.textContent).toBe('');
+    });
+
+    it('undoes and redoes edits from the toolbar', async () => {
+      await selectFile(png());
+      store.setShape('free');
+      const start = store.path();
+      store.editPath({ ...start, nodes: start.nodes.slice(1) });
+      await fixture.whenStable();
+
+      const button = (label: string) =>
+        element.querySelector(`button[aria-label="${label}"]`) as HTMLButtonElement;
+      expect(button('Redo').disabled).toBe(true);
+      button('Undo').click();
+      await fixture.whenStable();
+      expect(store.path()).toBe(start);
+      expect(button('Undo').disabled).toBe(true);
+
+      button('Redo').click();
+      await fixture.whenStable();
+      expect(store.path().nodes).toHaveLength(3);
+    });
+
+    it('forgets the history when a new image is opened', async () => {
+      await selectFile(png());
+      store.setShape('free');
+      store.editPath({ nodes: [], closed: false });
+      expect(store.canUndo()).toBe(true);
+      await selectFile(png('other.png'));
+      expect(store.canUndo()).toBe(false);
+      expect(store.path().nodes).toHaveLength(4);
+    });
+  });
+
   it('rejects files that are not images', async () => {
     await selectFile(new File(['hi'], 'notes.txt', { type: 'text/plain' }));
 

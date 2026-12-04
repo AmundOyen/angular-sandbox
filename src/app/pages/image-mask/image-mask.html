@@ -39,10 +39,18 @@
   <div class="layout">
     <section class="editor" aria-labelledby="editor-heading">
       <h2 id="editor-heading">Visible area</h2>
-      <p class="hint">
-        Drag outside the area to draw a new one, drag inside it to move it, or drag a handle to
-        resize it.
-      </p>
+      @if (free()) {
+        <p class="hint">
+          Click to add nodes and drag while clicking to curve them; click the first node or press
+          Enter to close the shape. Drag nodes, handles or the shape itself, and right-click for
+          more. Hold Alt to drag without snapping.
+        </p>
+      } @else {
+        <p class="hint">
+          Drag outside the area to draw a new one, drag inside it to move it, or drag a handle to
+          resize it.
+        </p>
+      }
 
       <div class="toolbar">
         <mat-button-toggle-group
@@ -58,44 +66,88 @@
           }
         </mat-button-toggle-group>
 
-        <mat-button-toggle-group
-          aria-label="Aspect ratio"
-          [value]="store.ratio().id"
-          (change)="store.setRatio($event.value)"
-        >
-          @for (preset of ratioPresets; track preset.id) {
-            <mat-button-toggle [value]="preset.id">{{ preset.label }}</mat-button-toggle>
-          }
-        </mat-button-toggle-group>
-
-        @if (store.orientable()) {
+        @if (free()) {
+          <div class="free-tools">
+            <button
+              mat-icon-button
+              matTooltip="Undo (Ctrl+Z)"
+              aria-label="Undo"
+              [disabled]="!store.canUndo()"
+              (click)="store.undo()"
+            >
+              <mat-icon>undo</mat-icon>
+            </button>
+            <button
+              mat-icon-button
+              matTooltip="Redo (Ctrl+Shift+Z)"
+              aria-label="Redo"
+              [disabled]="!store.canRedo()"
+              (click)="store.redo()"
+            >
+              <mat-icon>redo</mat-icon>
+            </button>
+            <mat-slide-toggle [checked]="store.snap()" (change)="store.snap.set($event.checked)">
+              Snap
+            </mat-slide-toggle>
+          </div>
+        } @else {
           <mat-button-toggle-group
-            aria-label="Orientation"
-            [value]="store.orientation()"
-            (change)="store.setOrientation($event.value)"
+            aria-label="Aspect ratio"
+            [value]="store.ratio().id"
+            (change)="store.setRatio($event.value)"
           >
-            @for (orientation of orientationOptions; track orientation.id) {
-              <mat-button-toggle [value]="orientation.id">
-                <mat-icon>{{ orientation.icon }}</mat-icon>
-                {{ orientation.label }}
-              </mat-button-toggle>
+            @for (preset of ratioPresets; track preset.id) {
+              <mat-button-toggle [value]="preset.id">{{ preset.label }}</mat-button-toggle>
             }
           </mat-button-toggle-group>
+
+          @if (store.orientable()) {
+            <mat-button-toggle-group
+              aria-label="Orientation"
+              [value]="store.orientation()"
+              (change)="store.setOrientation($event.value)"
+            >
+              @for (orientation of orientationOptions; track orientation.id) {
+                <mat-button-toggle [value]="orientation.id">
+                  <mat-icon>{{ orientation.icon }}</mat-icon>
+                  {{ orientation.label }}
+                </mat-button-toggle>
+              }
+            </mat-button-toggle-group>
+          }
         }
       </div>
 
-      <app-rect-selector
-        [src]="image.url"
-        [alt]="image.name"
-        [ratio]="store.percentRatio()"
-        [round]="store.shape() !== 'rect'"
-        [(rect)]="store.rect"
-      />
+      @if (free()) {
+        <app-path-selector
+          [src]="image.url"
+          [alt]="image.name"
+          [snap]="store.snap()"
+          [canUndo]="store.canUndo()"
+          [canRedo]="store.canRedo()"
+          [(path)]="store.path"
+          (edited)="store.recordPathEdit($event)"
+          (undo)="store.undo()"
+          (redo)="store.redo()"
+        />
+      } @else {
+        <app-rect-selector
+          [src]="image.url"
+          [alt]="image.name"
+          [ratio]="store.percentRatio()"
+          [round]="store.shape() === 'circle'"
+          [(rect)]="store.rect"
+        />
+      }
 
       @if (pixels(); as px) {
         <p class="readout" aria-live="polite">
-          x {{ px.x }}, y {{ px.y }} · {{ px.width }} × {{ px.height }} px
+          x {{ px.x }}, y {{ px.y }} · {{ px.width }} × {{ px.height }} px{{
+            free() ? ' · ' + store.path().nodes.length + ' nodes' : ''
+          }}
         </p>
+      } @else if (free()) {
+        <p class="readout" aria-live="polite">Add at least 3 nodes to make a shape.</p>
       }
     </section>
 
@@ -116,8 +168,9 @@
           @if (crop(); as crop) {
             <div
               class="masked-crop"
-              [class.round]="store.shape() !== 'rect'"
+              [class.round]="store.shape() === 'circle'"
               [style.--crop-aspect]="crop.aspectRatio"
+              [style.clip-path]="crop.clipPath"
             >
               <img
                 [src]="image.url"
@@ -127,6 +180,8 @@
                 [style.top]="crop.top"
               />
             </div>
+          } @else {
+            <p class="empty-preview">The preview appears once the shape has 3 nodes.</p>
           }
         } @else {
           <img
@@ -150,6 +205,12 @@
         </button>
       </div>
       <pre class="css"><code>{{ css() }}</code></pre>
+      @if (free()) {
+        <p class="hint">
+          <code>shape()</code> needs a recent browser: Chrome and Edge 135, Safari 18.4, Firefox
+          148.
+        </p>
+      }
     </section>
   </div>
 } @else {
