@@ -173,6 +173,40 @@ describe('PathSelector', () => {
     expect(line('out')).toEqual([50, 50, 60, 45]);
   });
 
+  it('drags the radius handle along the corner to set the radius, as one undo step', async () => {
+    const square = pathFromRect({ x: 10, y: 10, width: 80, height: 80 });
+    host.path.set({
+      ...square,
+      nodes: square.nodes.map((n, i) => (i === 1 ? { ...n, radius: 20 } : n)),
+    });
+    await fixture.whenStable();
+    const knob = element.querySelector('.radius-knob[data-node="1"]') as HTMLElement;
+    expect(knob).toBeTruthy();
+
+    // Moving 5 % in and 5 % down is √50 px along the bisector into the corner, which grows
+    // the radius by √50 · (√2 + 1).
+    pointer(knob, 'pointerdown', 80, 20);
+    pointer(knob, 'pointermove', 75, 25);
+    pointer(knob, 'pointerup', 75, 25);
+    expect(host.path().nodes[1].radius).toBe(Math.round(20 + Math.sqrt(50) * (Math.SQRT2 + 1)));
+    expect(host.edits).toHaveLength(1);
+    expect(host.edits[0].nodes[1].radius).toBe(20);
+
+    // Moving sideways, across the bisector, leaves the radius alone; far out stops at the max.
+    pointer(knob, 'pointerdown', 80, 20);
+    pointer(knob, 'pointermove', 85, 25);
+    expect(host.path().nodes[1].radius).toBe(37);
+    pointer(knob, 'pointermove', 0, 100);
+    pointer(knob, 'pointerup', 0, 100);
+    expect(host.path().nodes[1].radius).toBe(40);
+  });
+
+  it('shows no radius handle on sharp nodes', async () => {
+    host.path.set(pathFromRect({ x: 10, y: 10, width: 80, height: 80 }));
+    await fixture.whenStable();
+    expect(element.querySelector('.radius-knob')).toBeNull();
+  });
+
   describe('context menu', () => {
     beforeEach(async () => {
       host.path.set(pathFromRect({ x: 10, y: 10, width: 40, height: 40 }));

@@ -18,6 +18,7 @@ import {
   pathFromEllipse,
   pathFromRect,
   pullHandles,
+  radiusHandle,
   segments,
   setMirrored,
   setRadius,
@@ -337,6 +338,34 @@ describe('free-path', () => {
       expect(cssShape(rounded, undefined, size)).toContain('curve to 90% 50%');
       // Radius 40 on an 80 px square is a circle: the box is unchanged.
       expect(pathBounds(rounded, size)).toEqual({ x: 10, y: 10, width: 80, height: 80 });
+    });
+
+    it('puts the radius handle in the middle of the arc, moving along the bisector', () => {
+      const handle = radiusHandle(setRadius(square(), 1, 20), 1, size)!;
+      // At a right angle the arc's middle is r·(√2 − 1) from the corner, halfway between
+      // the edges, and the radius grows √2 + 1 times as fast as the handle moves.
+      const d = 20 * (Math.SQRT2 - 1);
+      expect(handle.distance).toBeCloseTo(d);
+      expect(round(handle.point)).toEqual(
+        round({ x: 90 - d / Math.SQRT2, y: 10 + d / Math.SQRT2 }),
+      );
+      expect(handle.direction.x).toBeCloseTo(-Math.SQRT1_2);
+      expect(handle.direction.y).toBeCloseTo(Math.SQRT1_2);
+      expect(handle.radiusPerPixel).toBeCloseTo(Math.SQRT2 + 1);
+      // The 80 px edges leave room for a radius of 40.
+      expect(handle.maxRadius).toBe(40);
+    });
+
+    it('puts the handle where the arc is when the radius is too big to fit', () => {
+      const handle = radiusHandle(setRadius(square(), 1, 1000), 1, size)!;
+      expect(handle.distance).toBeCloseTo(40 * (Math.SQRT2 - 1));
+    });
+
+    it('has no radius handle for sharp, smooth or open-ended nodes', () => {
+      expect(radiusHandle(square(), 1, size)).toBeNull();
+      expect(radiusHandle(setSmooth(square(), 1, true), 1, size)).toBeNull();
+      const open = { ...setRadius(square(), 0, 20), closed: false };
+      expect(radiusHandle(open, 0, size)).toBeNull();
     });
 
     it('starts with a quarter of the shorter neighbouring line', () => {

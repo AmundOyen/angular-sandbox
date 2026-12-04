@@ -210,20 +210,26 @@ function awayFrom(from: Point, candidates: Point[]): Point | null {
   return candidates.find((c) => length(sub(c, from)) > 1e-9) ?? null;
 }
 
-/**
- * The arc that rounds a node, worked out in pixels so it is circular. The radius shrinks if the
- * arc would reach past halfway along either neighbouring segment, which leaves room for a
- * rounded corner at the other end. Returns null for corners that can't be rounded: straight
- * through, folded back, or at the open end of a path.
- */
-function corner(
+/** The lines meeting at a corner, in pixels: where it is, which way each line leaves it, and how far. */
+interface CornerGeometry {
+  p: Point;
+  /** Unit direction toward the previous node, and toward the next. */
+  u: Point;
+  v: Point;
+  /** The angle between the two lines. */
+  angle: number;
+  /** How far along either line an arc may reach: half the shorter line. */
+  maxReach: number;
+}
+
+/** Null for corners that can't be rounded: straight through, folded back, or at an open end. */
+function cornerGeometry(
   node: PathNode,
   before: Segment | undefined,
   after: Segment | undefined,
   size: Size,
-): Corner | null {
-  const radius = node.smooth ? 0 : (node.radius ?? 0);
-  if (radius <= 0 || !before || !after) {
+): CornerGeometry | null {
+  if (!before || !after) {
     return null;
   }
   const p = toPixels(node, size);
@@ -236,15 +242,34 @@ function corner(
   const v0 = sub(toPixels(next, size), p);
   const u = scale(u0, 1 / length(u0));
   const v = scale(v0, 1 / length(v0));
-  // The angle between the two lines at the corner.
   const angle = Math.acos(clamp(u.x * v.x + u.y * v.y, -1, 1));
   if (angle < 1e-3 || angle > Math.PI - 1e-3) {
     return null;
   }
   const chordBefore = length(sub(toPixels(before.from, size), p));
   const chordAfter = length(sub(toPixels(after.to, size), p));
+  return { p, u, v, angle, maxReach: Math.min(chordBefore, chordAfter) / 2 };
+}
+
+/**
+ * The arc that rounds a node, worked out in pixels so it is circular. The radius shrinks if the
+ * arc would reach past halfway along either neighbouring segment, which leaves room for a
+ * rounded corner at the other end.
+ */
+function corner(
+  node: PathNode,
+  before: Segment | undefined,
+  after: Segment | undefined,
+  size: Size,
+): Corner | null {
+  const radius = node.smooth ? 0 : (node.radius ?? 0);
+  const g = radius > 0 ? cornerGeometry(node, before, after, size) : null;
+  if (!g) {
+    return null;
+  }
+  const { p, u, v, angle } = g;
   const tan = Math.tan(angle / 2);
-  const reach = Math.min(radius / tan, chordBefore / 2, chordAfter / 2);
+  const reach = Math.min(radius / tan, g.maxReach);
   const r = reach * tan;
   // A cubic Bézier approximating a circular arc of the corner's sweep.
   const handle = (4 / 3) * Math.tan((Math.PI - angle) / 4) * r;
@@ -258,6 +283,70 @@ function corner(
       to: toPercent(t2, size),
       curved: true,
     },
+  };
+}
+
+/** The segments before and after a node, as `outline` sees them. */
+function adjacent(
+  path: FreePath,
+  index: number,
+  close: boolean,
+): [Segment | undefined, Segment | undefined] {
+  const raw = segments(path, close);
+  const n = path.nodes.length;
+  const looped = close && n > 2;
+  return [looped ? raw[(index - 1 + n) % n] : raw[index - 1], raw[index]];
+}
+
+/** Where a rounded node's radius handle sits, and how dragging it changes the radius. */
+export interface RadiusHandle {
+  /** The middle of the arc, in percent; the handle is drawn here or a little further out. */
+  point: Point;
+  /** Unit direction in pixels from the corner into the shape, along which the handle moves. */
+  direction: Point;
+  /** How far the handle sits from the corner, in pixels. */
+  distance: number;
+  /** Radius gained per pixel the handle moves along `direction`. */
+  radiusPerPixel: number;
+  /** The largest radius that still fits between the neighbouring lines. */
+  maxRadius: number;
+}
+
+/**
+ * The radius handle of a rounded node: it sits in the middle of the arc and moves along the
+ * line that halves the corner. Null when the node isn't rounded or its corner can't be.
+ */
+export function radiusHandle(
+  path: FreePath,
+  index: number,
+  size: Size,
+  close = path.closed,
+): RadiusHandle | null {
+  const node = path.nodes[index];
+  const radius = node && !node.smooth ? (node.radius ?? 0) : 0;
+  if (radius <= 0) {
+    return null;
+  }
+  const [before, after] = adjacent(path, index, close);
+  const g = cornerGeometry(node, before, after, size);
+  if (!g) {
+    return null;
+  }
+  const half = g.angle / 2;
+  const maxRadius = g.maxReach * Math.tan(half);
+  const r = Math.min(radius, maxRadius);
+  // The arc's centre is r / sin(half) from the corner; its middle is r closer.
+  const perRadius = 1 / Math.sin(half) - 1;
+  const bisector = add(g.u, g.v);
+  const direction = scale(bisector, 1 / length(bisector));
+  const distance = r * perRadius;
+  return {
+    point: toPercent(add(g.p, scale(direction, distance)), size),
+    direction,
+    distance,
+    radiusPerPixel: 1 / perRadius,
+    // Tolerance for float error, e.g. 40 · tan(45°) = 39.999….
+    maxRadius: Math.max(1, Math.floor(maxRadius + 1e-6)),
   };
 }
 
