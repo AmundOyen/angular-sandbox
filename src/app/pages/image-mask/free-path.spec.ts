@@ -224,17 +224,35 @@ describe('free-path', () => {
       expect(path.nodes[1].smooth).toBe(false);
     });
 
-    it('splits a curve without changing its shape', () => {
+    it('splits a curve with a mirrored node on it', () => {
       const curved = moveHandle(setSmooth(triangle(), 0, true), 0, 'out', { x: 30, y: 0 });
       const before = segments(curved)[0];
       const split = insertNode(curved, 0, 0.5);
       const [first, second] = segments(split);
       expect(first.from).toEqual(before.from);
       expect(second.to).toEqual(before.to);
-      expect(split.nodes[1]).toMatchObject({ smooth: true, mirrored: false });
-      // The new node is the curve's midpoint: (P0 + 3·P1 + 3·P2 + P3) / 8.
-      expect(split.nodes[1].x).toBeCloseTo((10 + 3 * 30 + 3 * 90 + 90) / 8);
-      expect(split.nodes[1].y).toBeCloseTo((10 + 0 + 3 * 10 + 10) / 8);
+      const node = split.nodes[1];
+      expect(node).toMatchObject({ smooth: true, mirrored: true });
+      expect(node.handleIn.x).toBeCloseTo(-node.handleOut.x);
+      expect(node.handleIn.y).toBeCloseTo(-node.handleOut.y);
+      // The new node is on the curve, at its midpoint: (P0 + 3·P1 + 3·P2 + P3) / 8.
+      expect(node.x).toBeCloseTo((10 + 3 * 30 + 3 * 90 + 90) / 8);
+      expect(node.y).toBeCloseTo((10 + 0 + 3 * 10 + 10) / 8);
+    });
+
+    it('keeps mirrored neighbours mirrored and the curves beyond them unchanged', () => {
+      const curved = moveHandle(setSmooth(triangle(), 0, true), 0, 'out', { x: 30, y: 0 });
+      const split = insertNode(curved, 0, 0.5);
+      expect(split.nodes[0]).toEqual(curved.nodes[0]);
+      expect(segments(split)[3]).toEqual(segments(curved)[2]);
+    });
+
+    it('shortens an unmirrored neighbour handle to keep the shape', () => {
+      let curved = setMirrored(setSmooth(triangle(), 0, true), 0, false);
+      curved = moveHandle(curved, 0, 'out', { x: 30, y: 0 });
+      const split = insertNode(curved, 0, 0.5);
+      expect(split.nodes[0].mirrored).toBe(false);
+      expect(split.nodes[0].handleOut).toEqual({ x: 10, y: -5 });
     });
 
     it('inserts on the closing segment between the last and first node', () => {
