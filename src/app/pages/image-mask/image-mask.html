@@ -91,6 +91,15 @@
           <mat-slide-toggle [checked]="store.snap()" (change)="store.snap.set($event.checked)">
             Snap
           </mat-slide-toggle>
+          @if (selectedRounded(); as rounded) {
+            <app-radius-slider
+              class="inline"
+              [value]="rounded.radius"
+              [max]="maxRadius()"
+              (changing)="previewRadius(rounded.index, $event)"
+              (changed)="commitRadius()"
+            />
+          }
         } @else {
           <mat-button-toggle-group
             aria-label="Aspect ratio"
@@ -128,6 +137,7 @@
           [canUndo]="store.canUndo()"
           [canRedo]="store.canRedo()"
           [(path)]="store.path"
+          [(selected)]="selectedNode"
           (edited)="store.recordPathEdit($event)"
           (undo)="store.undo()"
           (redo)="store.redo()"

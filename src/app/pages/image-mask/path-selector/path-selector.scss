@@ -168,13 +168,7 @@ img {
 
 // The radius control inside the node's context menu.
 .radius {
-  display: flex;
-  flex-direction: column;
+  display: block;
   padding: 4px 16px 0;
   min-width: 200px;
-}
-
-.radius-label {
-  font: var(--mat-sys-label-large);
-  color: var(--mat-sys-on-surface-variant);
 }

@@ -1,0 +1,13 @@
+<span class="radius-label" [id]="labelId">Radius {{ value() }} px</span>
+<mat-slider min="1" step="1" [max]="max()">
+  <!-- The native input event fires on every move; valueChange only on release. -->
+  <input
+    #thumb
+    matSliderThumb
+    [attr.aria-labelledby]="labelId"
+    [value]="value()"
+    (input)="changing.emit(thumb.valueAsNumber)"
+    (dragEnd)="changed.emit()"
+    (change)="changed.emit()"
+  />
+</mat-slider>

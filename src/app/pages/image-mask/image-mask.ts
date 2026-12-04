@@ -7,7 +7,7 @@ import { MatProgressBarModule } from '@angular/material/progress-bar';
 import { MatSlideToggleModule } from '@angular/material/slide-toggle';
 import { MatSnackBar } from '@angular/material/snack-bar';
 import { MatTooltipModule } from '@angular/material/tooltip';
-import { cssShape, freeMaskCss, pathBounds } from './free-path';
+import { cssShape, FreePath, freeMaskCss, nodeType, pathBounds, setRadius } from './free-path';
 import { ImageMaskStore } from './image-mask-store';
 import {
   clipPath,
@@ -19,6 +19,7 @@ import {
   SHAPE_OPTIONS,
 } from './mask';
 import { PathSelector } from './path-selector/path-selector';
+import { RadiusSlider } from './radius-slider/radius-slider';
 import { RectSelector } from './rect-selector/rect-selector';
 
 @Component({
@@ -31,6 +32,7 @@ import { RectSelector } from './rect-selector/rect-selector';
     MatSlideToggleModule,
     MatTooltipModule,
     PathSelector,
+    RadiusSlider,
     RectSelector,
   ],
   selector: 'app-image-mask',
@@ -47,6 +49,40 @@ export class ImageMask {
   protected readonly dragOver = signal(false);
 
   protected readonly free = computed(() => this.store.shape() === 'free');
+
+  /** The free-form node selected in the editor, if any. */
+  protected readonly selectedNode = signal<number | null>(null);
+
+  /** The selected node, when it is rounded, for the radius slider in the toolbar. */
+  protected readonly selectedRounded = computed(() => {
+    const index = this.selectedNode();
+    const node = index === null ? undefined : this.store.path().nodes[index];
+    return this.free() && index !== null && node && nodeType(node) === 'rounded'
+      ? { index, radius: node.radius ?? 0 }
+      : null;
+  });
+
+  /** The largest radius the slider offers: half the image's shorter side. */
+  protected readonly maxRadius = computed(() => {
+    const { width, height } = this.imageSize();
+    return Math.max(1, Math.round(Math.min(width, height) / 2));
+  });
+
+  /** The path before the toolbar's radius slider started moving, so a slide is one undo step. */
+  private radiusBefore: FreePath | null = null;
+
+  protected previewRadius(index: number, radius: number): void {
+    this.radiusBefore ??= this.store.path();
+    this.store.path.set(setRadius(this.store.path(), index, Math.max(1, radius)));
+  }
+
+  protected commitRadius(): void {
+    const before = this.radiusBefore;
+    this.radiusBefore = null;
+    if (before) {
+      this.store.recordPathEdit(before);
+    }
+  }
 
   /** The image's size in pixels, which rounded corners need to stay circular. */
   protected readonly imageSize = computed(() => {

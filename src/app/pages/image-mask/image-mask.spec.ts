@@ -222,6 +222,53 @@ describe('ImageMask', () => {
       expect(store.path().nodes).toHaveLength(3);
     });
 
+    it('shows a radius slider in the toolbar for a selected rounded node', async () => {
+      await selectFile(png());
+      store.setShape('free');
+      await fixture.whenStable();
+      const toolbarSlider = () =>
+        element.querySelector('.toolbar app-radius-slider input[type="range"]') as HTMLInputElement;
+      const node = (i: number) =>
+        element.querySelector(`app-path-selector .node[data-node="${i}"]`) as HTMLElement;
+
+      // A sharp node has no radius to set.
+      node(1).dispatchEvent(new FocusEvent('focus'));
+      await fixture.whenStable();
+      expect(toolbarSlider()).toBeNull();
+
+      const path = store.path();
+      store.editPath({
+        ...path,
+        nodes: path.nodes.map((n, i) => (i === 1 ? { ...n, radius: 40 } : n)),
+      });
+      await fixture.whenStable();
+      expect(element.querySelector('.toolbar .radius-label')?.textContent).toContain(
+        'Radius 40 px',
+      );
+      const before = store.path();
+
+      // The shape and label follow the slider while dragging, and the slide is one undo step.
+      const slider = toolbarSlider();
+      slider.value = '60';
+      slider.dispatchEvent(new Event('input'));
+      await fixture.whenStable();
+      expect(store.path().nodes[1].radius).toBe(60);
+      expect(element.querySelector('.toolbar .radius-label')?.textContent).toContain(
+        'Radius 60 px',
+      );
+      slider.value = '80';
+      slider.dispatchEvent(new Event('input'));
+      slider.dispatchEvent(new Event('change'));
+      expect(store.path().nodes[1].radius).toBe(80);
+      store.undo();
+      expect(store.path()).toBe(before);
+
+      // Selecting another, sharp node hides the slider again.
+      node(2).dispatchEvent(new FocusEvent('focus'));
+      await fixture.whenStable();
+      expect(toolbarSlider()).toBeNull();
+    });
+
     it('forgets the history when a new image is opened', async () => {
       await selectFile(png());
       store.setShape('free');
