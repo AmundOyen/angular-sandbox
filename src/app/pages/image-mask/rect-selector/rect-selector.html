@@ -11,11 +11,12 @@
     <div class="shade-hole" [class.round]="round()" [style]="box()"></div>
   </div>
   <div
+    #selection
     class="selection"
     [class.round]="round()"
     tabindex="0"
     role="group"
-    aria-label="Visible area. Arrow keys move it, Shift and arrow keys resize it."
+    aria-label="Visible area. Arrow keys move it, Shift and arrow keys resize it, Ctrl+Z undoes."
     [style]="box()"
     (pointerdown)="startMove($event)"
     (keydown)="onKeydown($event)"

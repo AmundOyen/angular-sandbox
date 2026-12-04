@@ -66,30 +66,31 @@
           }
         </mat-button-toggle-group>
 
+        <div class="history-tools">
+          <button
+            mat-icon-button
+            matTooltip="Undo (Ctrl+Z)"
+            aria-label="Undo"
+            [disabled]="!store.canUndo()"
+            (click)="store.undo()"
+          >
+            <mat-icon>undo</mat-icon>
+          </button>
+          <button
+            mat-icon-button
+            matTooltip="Redo (Ctrl+Shift+Z)"
+            aria-label="Redo"
+            [disabled]="!store.canRedo()"
+            (click)="store.redo()"
+          >
+            <mat-icon>redo</mat-icon>
+          </button>
+        </div>
+
         @if (free()) {
-          <div class="free-tools">
-            <button
-              mat-icon-button
-              matTooltip="Undo (Ctrl+Z)"
-              aria-label="Undo"
-              [disabled]="!store.canUndo()"
-              (click)="store.undo()"
-            >
-              <mat-icon>undo</mat-icon>
-            </button>
-            <button
-              mat-icon-button
-              matTooltip="Redo (Ctrl+Shift+Z)"
-              aria-label="Redo"
-              [disabled]="!store.canRedo()"
-              (click)="store.redo()"
-            >
-              <mat-icon>redo</mat-icon>
-            </button>
-            <mat-slide-toggle [checked]="store.snap()" (change)="store.snap.set($event.checked)">
-              Snap
-            </mat-slide-toggle>
-          </div>
+          <mat-slide-toggle [checked]="store.snap()" (change)="store.snap.set($event.checked)">
+            Snap
+          </mat-slide-toggle>
         } @else {
           <mat-button-toggle-group
             aria-label="Aspect ratio"
@@ -138,6 +139,9 @@
           [ratio]="store.percentRatio()"
           [round]="store.shape() === 'circle'"
           [(rect)]="store.rect"
+          (edited)="store.recordRectEdit($event)"
+          (undo)="store.undo()"
+          (redo)="store.redo()"
         />
       }
 

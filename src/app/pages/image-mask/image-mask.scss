@@ -98,14 +98,15 @@ h3 {
   }
 }
 
-.free-tools {
+.history-tools {
   display: flex;
   align-items: center;
   gap: 4px;
+}
 
-  mat-slide-toggle {
-    margin-left: 12px;
-  }
+.toolbar mat-slide-toggle {
+  align-self: center;
+  margin-left: 4px;
 }
 
 .empty-preview {
