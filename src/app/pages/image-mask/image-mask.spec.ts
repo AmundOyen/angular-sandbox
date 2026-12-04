@@ -222,14 +222,18 @@ describe('ImageMask', () => {
       expect(store.path().nodes).toHaveLength(3);
     });
 
-    it('shows a radius slider in the toolbar for a selected rounded node', async () => {
+    it('shows a radius slider in the node toolbar for a selected rounded node', async () => {
       await selectFile(png());
       store.setShape('free');
       await fixture.whenStable();
       const toolbarSlider = () =>
-        element.querySelector('.toolbar app-radius-slider input[type="range"]') as HTMLInputElement;
+        element.querySelector(
+          '.node-tools app-radius-slider input[type="range"]',
+        ) as HTMLInputElement;
       const node = (i: number) =>
         element.querySelector(`app-path-selector .node[data-node="${i}"]`) as HTMLElement;
+      const toolbarNumber = () =>
+        element.querySelector('.node-tools .radius-number') as HTMLInputElement;
 
       // A sharp node has no radius to set.
       node(1).dispatchEvent(new FocusEvent('focus'));
@@ -242,9 +246,7 @@ describe('ImageMask', () => {
         nodes: path.nodes.map((n, i) => (i === 1 ? { ...n, radius: 40 } : n)),
       });
       await fixture.whenStable();
-      expect(element.querySelector('.toolbar .radius-label')?.textContent).toContain(
-        'Radius 40 px',
-      );
+      expect(toolbarNumber().value).toBe('40');
       const before = store.path();
 
       // The shape and label follow the slider while dragging, and the slide is one undo step.
@@ -253,9 +255,7 @@ describe('ImageMask', () => {
       slider.dispatchEvent(new Event('input'));
       await fixture.whenStable();
       expect(store.path().nodes[1].radius).toBe(60);
-      expect(element.querySelector('.toolbar .radius-label')?.textContent).toContain(
-        'Radius 60 px',
-      );
+      expect(toolbarNumber().value).toBe('60');
       slider.value = '80';
       slider.dispatchEvent(new Event('input'));
       slider.dispatchEvent(new Event('change'));
@@ -267,6 +267,94 @@ describe('ImageMask', () => {
       node(2).dispatchEvent(new FocusEvent('focus'));
       await fixture.whenStable();
       expect(toolbarSlider()).toBeNull();
+    });
+
+    describe('node toolbar', () => {
+      const tools = () => element.querySelector('.node-tools') as HTMLElement | null;
+      const node = (i: number) =>
+        element.querySelector(`app-path-selector .node[data-node="${i}"]`) as HTMLElement;
+      const toggle = (label: string) =>
+        Array.from(tools()!.querySelectorAll<HTMLButtonElement>('mat-button-toggle button')).find(
+          (b) => b.textContent?.includes(label),
+        )!;
+      const button = (label: string) =>
+        Array.from(tools()!.querySelectorAll<HTMLButtonElement>('button')).find(
+          (b) => b.textContent?.includes(label) || b.getAttribute('aria-label') === label,
+        )!;
+
+      async function select(index: number): Promise<void> {
+        node(index).dispatchEvent(new FocusEvent('focus'));
+        await fixture.whenStable();
+      }
+
+      beforeEach(async () => {
+        await selectFile(png());
+        store.setShape('free');
+        await fixture.whenStable();
+      });
+
+      it('appears for the selected node only', async () => {
+        expect(tools()).toBeNull();
+        await select(1);
+        expect(tools()!.textContent).toContain('Node 2 of 4');
+      });
+
+      it('switches the node between sharp, smooth and rounded, one undo step each', async () => {
+        await select(1);
+        toggle('Smooth').click();
+        await fixture.whenStable();
+        expect(store.path().nodes[1].smooth).toBe(true);
+        expect(tools()!.textContent).toContain('Mirror handles');
+
+        toggle('Rounded').click();
+        await fixture.whenStable();
+        // A quarter of the shorter neighbouring line: 320 px of the 800 × 400 image.
+        expect(store.path().nodes[1]).toMatchObject({ smooth: false, radius: 80 });
+        expect(tools()!.querySelector('app-radius-slider')).toBeTruthy();
+        expect(tools()!.textContent).not.toContain('Mirror handles');
+
+        toggle('Sharp').click();
+        await fixture.whenStable();
+        expect(store.path().nodes[1]).toMatchObject({ smooth: false, radius: 0 });
+
+        store.undo();
+        expect(store.path().nodes[1].radius).toBe(80);
+      });
+
+      it('turns mirroring of a smooth node off and on', async () => {
+        await select(1);
+        toggle('Smooth').click();
+        await fixture.whenStable();
+        const mirror = tools()!.querySelector('mat-slide-toggle button') as HTMLButtonElement;
+        mirror.click();
+        await fixture.whenStable();
+        expect(store.path().nodes[1].mirrored).toBe(false);
+        mirror.click();
+        await fixture.whenStable();
+        expect(store.path().nodes[1].mirrored).toBe(true);
+      });
+
+      it('deletes the node and hides the toolbar, but not below three nodes', async () => {
+        await select(1);
+        button('Delete node').click();
+        await fixture.whenStable();
+        expect(store.path().nodes).toHaveLength(3);
+        expect(tools()).toBeNull();
+
+        await select(0);
+        expect(button('Delete node').disabled).toBe(true);
+      });
+
+      it('closes the shape from the first node while drawing', async () => {
+        store.editPath({ ...store.path(), closed: false });
+        await select(1);
+        expect(button('Close shape')).toBeUndefined();
+        await select(0);
+        button('Close shape').click();
+        await fixture.whenStable();
+        expect(store.path().closed).toBe(true);
+        expect(button('Close shape')).toBeUndefined();
+      });
     });
 
     it('forgets the history when a new image is opened', async () => {

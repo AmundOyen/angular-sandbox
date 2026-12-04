@@ -7,7 +7,21 @@ import { MatProgressBarModule } from '@angular/material/progress-bar';
 import { MatSlideToggleModule } from '@angular/material/slide-toggle';
 import { MatSnackBar } from '@angular/material/snack-bar';
 import { MatTooltipModule } from '@angular/material/tooltip';
-import { cssShape, FreePath, freeMaskCss, nodeType, pathBounds, setRadius } from './free-path';
+import {
+  canDeleteNode,
+  closePath,
+  cssShape,
+  deleteNode,
+  FreePath,
+  freeMaskCss,
+  isUsable,
+  nodeType,
+  NodeType,
+  pathBounds,
+  setMirrored,
+  setNodeType,
+  setRadius,
+} from './free-path';
 import { ImageMaskStore } from './image-mask-store';
 import {
   clipPath,
@@ -53,14 +67,57 @@ export class ImageMask {
   /** The free-form node selected in the editor, if any. */
   protected readonly selectedNode = signal<number | null>(null);
 
-  /** The selected node, when it is rounded, for the radius slider in the toolbar. */
-  protected readonly selectedRounded = computed(() => {
+  /** The selected free-form node and what can be done with it, for the node toolbar. */
+  protected readonly selected = computed(() => {
     const index = this.selectedNode();
-    const node = index === null ? undefined : this.store.path().nodes[index];
-    return this.free() && index !== null && node && nodeType(node) === 'rounded'
-      ? { index, radius: node.radius ?? 0 }
-      : null;
+    const path = this.store.path();
+    const node = index === null ? undefined : path.nodes[index];
+    if (!this.free() || index === null || !node) {
+      return null;
+    }
+    return {
+      index,
+      node,
+      type: nodeType(node),
+      count: path.nodes.length,
+      canDelete: canDeleteNode(path),
+      // Like clicking the first node while drawing.
+      canClose: index === 0 && !path.closed && isUsable(path),
+    };
   });
+
+  protected readonly nodeTypes: { id: NodeType; label: string; icon: string }[] = [
+    { id: 'sharp', label: 'Sharp', icon: 'change_history' },
+    { id: 'smooth', label: 'Smooth', icon: 'line_curve' },
+    { id: 'rounded', label: 'Rounded', icon: 'rounded_corner' },
+  ];
+
+  protected setSelectedType(type: NodeType): void {
+    const index = this.selectedNode();
+    if (index !== null) {
+      this.store.editPath(setNodeType(this.store.path(), index, type, this.imageSize()));
+    }
+  }
+
+  protected setSelectedMirrored(mirrored: boolean): void {
+    const index = this.selectedNode();
+    if (index !== null) {
+      this.store.editPath(setMirrored(this.store.path(), index, mirrored));
+    }
+  }
+
+  protected deleteSelected(): void {
+    const index = this.selectedNode();
+    const path = this.store.path();
+    if (index !== null && canDeleteNode(path)) {
+      this.selectedNode.set(null);
+      this.store.editPath(deleteNode(path, index));
+    }
+  }
+
+  protected closeShape(): void {
+    this.store.editPath(closePath(this.store.path()));
+  }
 
   /** The largest radius the slider offers: half the image's shorter side. */
   protected readonly maxRadius = computed(() => {

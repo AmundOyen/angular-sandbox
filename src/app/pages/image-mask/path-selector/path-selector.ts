@@ -33,7 +33,7 @@ import {
   setMirrored,
   setSmooth,
   setRadius,
-  defaultRadius,
+  setNodeType,
   nodeType,
   NodeType,
   Size,
@@ -463,18 +463,7 @@ export class PathSelector {
   });
 
   protected setType(index: number, type: NodeType): void {
-    const path = this.path();
-    switch (type) {
-      case 'smooth':
-        this.edit(setSmooth(path, index, true));
-        break;
-      case 'sharp':
-        this.edit(setRadius(setSmooth(path, index, false), index, 0));
-        break;
-      case 'rounded':
-        this.edit(setRadius(path, index, defaultRadius(path, index, this.imageSize())));
-        break;
-    }
+    this.edit(setNodeType(this.path(), index, type, this.imageSize()));
   }
 
   /** The path before the radius slider started moving, so the whole slide is one undo step. */

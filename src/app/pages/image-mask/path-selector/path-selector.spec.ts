@@ -260,7 +260,7 @@ describe('PathSelector', () => {
       slider.dispatchEvent(new Event('input'));
       await fixture.whenStable();
       expect(host.path().nodes[1].radius).toBe(15);
-      expect(document.querySelector('.radius-label')?.textContent).toContain('Radius 15 px');
+      expect((document.querySelector('.radius-number') as HTMLInputElement).value).toBe('15');
       expect(element.querySelector('.outline')!.getAttribute('d')).not.toBe(outlineBefore);
       slider.value = '20';
       slider.dispatchEvent(new Event('input'));
