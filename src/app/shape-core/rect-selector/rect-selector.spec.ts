@@ -138,13 +138,19 @@ describe('RectSelector as an overlay', () => {
   imports: [RectSelector],
   template: `
     <div (pointerdown)="passed = passed + 1">
-      <app-rect-selector [snap]="snap()" [snapLines]="{ xs: [75], ys: [] }" [(rect)]="rect" />
+      <app-rect-selector
+        [snap]="snap()"
+        [snapLines]="{ xs: [75], ys: [] }"
+        [movable]="movable()"
+        [(rect)]="rect"
+      />
     </div>
   `,
 })
 class SnapHost {
   readonly rect = signal<Rect>({ x: 10, y: 10, width: 40, height: 40 });
   readonly snap = signal(true);
+  readonly movable = signal(true);
   passed = 0;
 }
 
@@ -217,5 +223,23 @@ describe('RectSelector snapping', () => {
 
     expect(host.rect()).toEqual({ x: 10, y: 10, width: 40, height: 40 });
     expect(host.passed).toBe(3);
+  });
+
+  it('leaves dragging the rectangle to the page when it is not movable, but not its handles', async () => {
+    host.movable.set(false);
+    await fixture.whenStable();
+
+    pointer(selection(), 'pointerdown', 20, 20);
+    pointer(stage(), 'pointermove', 30, 30);
+    pointer(stage(), 'pointerup', 30, 30);
+    expect(host.rect()).toEqual({ x: 10, y: 10, width: 40, height: 40 });
+    expect(host.passed).toBe(1);
+
+    const handle = selection().querySelector('[data-handle="se"]')!;
+    pointer(handle, 'pointerdown', 50, 50);
+    pointer(stage(), 'pointermove', 60, 60);
+    pointer(stage(), 'pointerup', 60, 60);
+    expect(host.rect().width).toBeGreaterThan(40);
+    expect(host.passed).toBe(1);
   });
 });

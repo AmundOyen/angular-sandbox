@@ -467,7 +467,7 @@ describe('ShapeCanvas', () => {
       expect(host.edits).toEqual([MASKED]);
     });
 
-    it('moves it by what it shows, which stays on the artboard while the rest goes past', async () => {
+    it('cuts what shows of it at the edges when it is dragged past them, as one edit', async () => {
       host.selected.set(['i']);
       await fixture.whenStable();
       const editor = element.querySelector('app-rect-selector .stage') as HTMLElement;
@@ -475,17 +475,34 @@ describe('ShapeCanvas', () => {
         ({ left: 0, top: 0, width: 800, height: 600 }) as DOMRect;
 
       // What shows is the image's top-left quarter, 160 × 120 px at 80, 60.
-      const box = element.querySelector('app-rect-selector .selection') as HTMLElement;
-      expect([box.style.width, box.style.height]).toEqual(['20%', '20%']);
-      pointer(box, 'pointerdown', 20, 20);
-      pointer(editor, 'pointermove', 95, 95);
-      pointer(editor, 'pointermove', 100, 100);
-      pointer(editor, 'pointerup', 100, 100);
+      const box = () => element.querySelector('app-rect-selector .selection') as HTMLElement;
+      expect([box().style.width, box().style.height]).toEqual(['20%', '20%']);
+      pointer(box(), 'pointerdown', 20, 20);
+      pointer(stage(), 'pointermove', 100, 100);
+      pointer(stage(), 'pointerup', 100, 100);
+      await fixture.whenStable();
 
-      expect(shapes()[0].rect).toEqual({ x: 80, y: 80, width: 40, height: 40 });
-      expect(shapes()[0].image).toBe(MASKED.shapes[0].image);
-      // One edit, undone back to exactly where it was.
+      // Half of what showed is past the right and bottom edges, so the mask loses that half.
+      expect(shapes()[0].rect).toEqual({ x: 90, y: 90, width: 40, height: 40 });
+      expect(shapes()[0].image!.mask!.rect).toEqual({ x: 0, y: 0, width: 25, height: 25 });
+      expect([box().style.width, box().style.height]).toEqual(['10%', '10%']);
       expect(host.edits).toEqual([MASKED]);
+    });
+
+    it('cuts nothing if it is dragged back onto the artboard before letting go', async () => {
+      host.selected.set(['i']);
+      await fixture.whenStable();
+      const box = element.querySelector('app-rect-selector .selection')!;
+
+      pointer(box, 'pointerdown', 20, 20, 0, { altKey: true });
+      pointer(stage(), 'pointermove', 100, 100, 0, { altKey: true });
+      expect(shapes()[0].image!.mask!.rect.width).toBe(25);
+      pointer(stage(), 'pointermove', 30, 20, 0, { altKey: true });
+      pointer(stage(), 'pointerup', 30, 20);
+
+      expect(shapes()[0].rect).toEqual({ x: 20, y: 10, width: 40, height: 40 });
+      expect(shapes()[0].image!.mask).toBe(MASKED.shapes[0].image!.mask);
+      expect(host.edits).toHaveLength(1);
     });
 
     it('edits the mask only on the part of the image on the artboard', async () => {

@@ -1,6 +1,7 @@
 import {
   addNode,
   canDeleteNode,
+  clipPath,
   closePath,
   cssShape,
   defaultRadius,
@@ -362,5 +363,78 @@ describe('free-path', () => {
       // Node 1 at (90, 10) has 80 px to node 0 and 40 px to node 2.
       expect(defaultRadius(path, 1, size)).toBe(10);
     });
+  });
+});
+
+describe('clipPath', () => {
+  const box = (path: FreePath | null) => (path ? pathBounds(path) : null);
+
+  it('cuts a square in half along the edge, with sharp corners', () => {
+    const half = clipPath(pathFromRect({ x: 0, y: 0, width: 100, height: 100 }), {
+      x: 0,
+      y: 0,
+      width: 50,
+      height: 100,
+    })!;
+
+    expect(half.closed).toBe(true);
+    expect(half.nodes.map((n) => [n.x, n.y])).toEqual([
+      [50, 100],
+      [0, 100],
+      [0, 0],
+      [50, 0],
+    ]);
+    expect(half.nodes.every((n) => nodeType(n) === 'sharp')).toBe(true);
+  });
+
+  it('keeps the curve of a circle and cuts it straight', () => {
+    const circle = pathFromEllipse({ x: 0, y: 0, width: 100, height: 100 });
+    const cut = clipPath(circle, { x: 0, y: 0, width: 100, height: 30 })!;
+    const bounds = box(cut)!;
+
+    // At 30% down, a circle of radius 50 around (50, 50) is 2 × √(50² − 20²) wide.
+    const halfWidth = Math.sqrt(50 * 50 - 20 * 20);
+    expect(bounds.y).toBeCloseTo(0);
+    expect(bounds.height).toBeCloseTo(30);
+    expect(bounds.x).toBeCloseTo(50 - halfWidth, 1);
+    expect(bounds.width).toBeCloseTo(2 * halfWidth, 1);
+    // Where the curve was cut, a smooth node keeps it, with no handle along the cut.
+    const ends = cut.nodes.filter((n) => Math.abs(n.y - 30) < 1e-9);
+    expect(ends).toHaveLength(2);
+    expect(ends.every((n) => n.smooth)).toBe(true);
+    expect(
+      ends.map(
+        (n) => Math.hypot(n.handleIn.x, n.handleIn.y) * Math.hypot(n.handleOut.x, n.handleOut.y),
+      ),
+    ).toEqual([0, 0]);
+    // The top node stays smooth where it was, its handles shortened with the curves they shape.
+    const top = cut.nodes.find((n) => n.x === 50 && n.y === 0)!;
+    expect(top.smooth).toBe(true);
+    expect(top.handleIn.y).toBe(0);
+    expect(top.handleOut.x).toBeLessThan(circle.nodes[0].handleOut.x);
+  });
+
+  it('cuts a circle through its nodes into a half, keeping its curves', () => {
+    const circle = pathFromEllipse({ x: 0, y: 0, width: 100, height: 100 });
+    const top = clipPath(circle, { x: 0, y: 0, width: 100, height: 50 })!;
+
+    expect(top.nodes).toHaveLength(3);
+    expect(box(top)).toEqual({ x: 0, y: 0, width: 100, height: 50 });
+    expect(top.nodes[1]).toBe(circle.nodes[0]);
+  });
+
+  it('keeps rounded corners that stay inside', () => {
+    const rounded = setRadius(pathFromRect({ x: 10, y: 10, width: 80, height: 80 }), 0, 12);
+    const cut = clipPath(rounded, { x: 0, y: 0, width: 60, height: 100 })!;
+
+    expect(cut.nodes.find((n) => n.x === 10 && n.y === 10)?.radius).toBe(12);
+    expect(box(cut)).toEqual({ x: 10, y: 10, width: 50, height: 80 });
+  });
+
+  it('returns the same path when nothing is outside, and null when nothing is inside', () => {
+    const square = pathFromRect({ x: 10, y: 10, width: 20, height: 20 });
+    expect(clipPath(square, { x: 0, y: 0, width: 100, height: 100 })).toBe(square);
+    expect(clipPath(square, { x: 50, y: 50, width: 50, height: 50 })).toBeNull();
+    expect(clipPath(EMPTY_PATH, { x: 0, y: 0, width: 1, height: 1 })).toBe(EMPTY_PATH);
   });
 });
