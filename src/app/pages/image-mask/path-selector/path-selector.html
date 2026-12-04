@@ -53,14 +53,19 @@
     }
     @for (item of nodes(); track item.index) {
       @if (item.node.smooth) {
-        <line
-          class="handle-line"
-          vector-effect="non-scaling-stroke"
-          [attr.x1]="item.in.x"
-          [attr.y1]="item.in.y"
-          [attr.x2]="item.out.x"
-          [attr.y2]="item.out.y"
-        />
+        <!-- One line per handle, so unmirrored handles still visibly join their node. -->
+        @for (side of sides; track side) {
+          <line
+            class="handle-line"
+            vector-effect="non-scaling-stroke"
+            [attr.data-node]="item.index"
+            [attr.data-side]="side"
+            [attr.x1]="item.node.x"
+            [attr.y1]="item.node.y"
+            [attr.x2]="item[side].x"
+            [attr.y2]="item[side].y"
+          />
+        }
       }
     }
     @if (guides().x !== null) {
