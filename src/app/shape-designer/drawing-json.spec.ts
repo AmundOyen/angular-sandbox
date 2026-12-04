@@ -1,5 +1,13 @@
 import { addNode, closePath, EMPTY_PATH, RATIO_PRESETS } from '../shape-core';
-import { createShape, DEFAULT_TEMPLATE, Drawing, EMPTY_DRAWING, Shape } from './drawing';
+import {
+  createImageShape,
+  createShape,
+  DEFAULT_TEMPLATE,
+  Drawing,
+  EMPTY_DRAWING,
+  setImageMask,
+  Shape,
+} from './drawing';
 import { drawingFromJson, DrawingJsonError, drawingToJson } from './drawing-json';
 
 const rect: Shape = {
@@ -108,5 +116,69 @@ describe('drawing JSON', () => {
     expect(() => drawingFromJson(fileWith((file) => (file['shapes'][1].id = 'a')))).toThrowError(
       'Two shapes in the drawing have the same id.',
     );
+  });
+
+  describe('with an image', () => {
+    const photo = setImageMask(
+      createImageShape(EMPTY_DRAWING, {
+        src: 'data:image/jpeg;base64,/9j/4AAQSkZJRg==',
+        width: 400,
+        height: 300,
+        name: 'beach.jpg',
+      }),
+      'free',
+    );
+    const withImage: Drawing = { ...EMPTY_DRAWING, shapes: [photo] };
+    const imageFileWith = (edit: (image: Record<string, any>) => void) => {
+      const file = JSON.parse(drawingToJson(withImage));
+      edit(file.shapes[0].image);
+      return JSON.stringify(file);
+    };
+
+    it('reads back the picture and its mask', () => {
+      expect(drawingFromJson(drawingToJson(withImage))).toEqual(withImage);
+      expect(JSON.parse(drawingToJson(drawing)).shapes[0].image).toBeUndefined();
+    });
+
+    it('only takes a picture that needs nothing fetched', () => {
+      for (const src of [
+        'https://example.com/beach.jpg',
+        'data:image/svg+xml;base64,PHN2Zz4=',
+        'data:image/png;base64,"onload',
+      ]) {
+        expect(() => drawingFromJson(imageFileWith((image) => (image['src'] = src)))).toThrowError(
+          "The drawing's shapes[0].image.src must be a PNG, JPEG, GIF or WebP image as a data URL.",
+        );
+      }
+    });
+
+    it.each([
+      [
+        'shapes[0].image',
+        (image: Record<string, any>) => Object.keys(image).forEach((k) => delete image[k]),
+      ],
+      ['shapes[0].image.width', (image: Record<string, any>) => (image['width'] = 0)],
+      ['shapes[0].image.height', (image: Record<string, any>) => (image['height'] = 2.5)],
+      ['shapes[0].image.mask', (image: Record<string, any>) => (image['mask'] = 'circle')],
+      ['shapes[0].image.mask.kind', (image: Record<string, any>) => (image['mask'].kind = 'image')],
+      ['shapes[0].image.mask.path', (image: Record<string, any>) => delete image['mask'].path],
+    ])('rejects an invalid %s', (field, edit) => {
+      const json = imageFileWith(edit);
+      const message =
+        field === 'shapes[0].image'
+          ? "The drawing's shapes[0].image.src must be a PNG, JPEG, GIF or WebP image as a data URL."
+          : `The drawing's ${field} is missing or invalid.`;
+      expect(() => drawingFromJson(json)).toThrowError(new DrawingJsonError(message));
+    });
+
+    it('rejects an image layer without a picture', () => {
+      const json = JSON.stringify({
+        ...JSON.parse(drawingToJson(withImage)),
+        shapes: [{ ...JSON.parse(drawingToJson(withImage)).shapes[0], image: undefined }],
+      });
+      expect(() => drawingFromJson(json)).toThrowError(
+        "The drawing's shapes[0].image is missing or invalid.",
+      );
+    });
   });
 });

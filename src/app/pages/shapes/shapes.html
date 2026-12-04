@@ -32,14 +32,33 @@
 </div>
 
 <section class="editor" aria-labelledby="editor-heading">
-  <h2 id="editor-heading">Drawing</h2>
+  <div class="editor-header">
+    <h2 id="editor-heading">Drawing</h2>
+    <mat-slide-toggle
+      matTooltip="Add pictures as layers, which can be masked"
+      [checked]="store.images()"
+      (change)="store.images.set($event.checked)"
+    >
+      Images
+    </mat-slide-toggle>
+  </div>
   <shape-designer
     [(drawing)]="store.drawing"
     [(history)]="store.history"
     [(snap)]="store.snap"
     [(selected)]="store.selected"
+    [images]="store.images()"
+    (imageError)="onImageError($event)"
   />
-  <p class="hint">The drawing is saved in this browser and is still here after a reload.</p>
+  @if (store.saveFailed()) {
+    <p class="hint warning" role="status">
+      <mat-icon>warning</mat-icon>
+      This drawing is too big to save in this browser, most likely because of its images. Export it
+      to keep it.
+    </p>
+  } @else {
+    <p class="hint">The drawing is saved in this browser and is still here after a reload.</p>
+  }
 </section>
 
 <div class="output">
@@ -95,6 +114,6 @@
         </button>
       </div>
     </div>
-    <pre class="svg-code"><code>{{ svg() }}</code></pre>
+    <pre class="svg-code"><code>{{ svgCode() }}</code></pre>
   </section>
 </div>

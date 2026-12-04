@@ -3,6 +3,7 @@ import { Component, computed, inject, viewChild } from '@angular/core';
 import { MatButtonModule } from '@angular/material/button';
 import { MatButtonToggleModule } from '@angular/material/button-toggle';
 import { MatIconModule } from '@angular/material/icon';
+import { MatSlideToggleModule } from '@angular/material/slide-toggle';
 import { MatSnackBar } from '@angular/material/snack-bar';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import {
@@ -26,6 +27,7 @@ const FILE_NAME = 'drawing';
     MatButtonModule,
     MatButtonToggleModule,
     MatIconModule,
+    MatSlideToggleModule,
     MatTooltipModule,
     ShapeDesigner,
     ShapeViewer,
@@ -44,6 +46,9 @@ export class Shapes {
 
   /** The SVG to copy or download, cropped as the preview is. */
   protected readonly svg = computed(() => drawingToSvg(this.store.drawing(), this.store.fit()));
+
+  /** The SVG as shown on the page, with each image's data cut short. */
+  protected readonly svgCode = computed(() => shortenDataUrls(this.svg()));
 
   protected exportDrawing(): void {
     const blob = new Blob([drawingToJson(this.store.drawing())], { type: 'application/json' });
@@ -99,9 +104,28 @@ export class Shapes {
     }
   }
 
+  protected onImageError(message: string): void {
+    this.snackBar.open(message, 'Dismiss');
+  }
+
   protected onCopied(copied: boolean): void {
     this.snackBar.open(copied ? 'SVG copied to clipboard' : 'Could not copy the SVG', undefined, {
       duration: 2500,
     });
   }
+}
+
+/** Cuts each `data:` URL short, saying how big it is, so a page can show the SVG around it. */
+export function shortenDataUrls(svg: string): string {
+  return svg.replace(
+    /(href="data:[^,"]*,)([^"]{24})([^"]*)"/g,
+    (_, start: string, kept: string, rest: string) =>
+      `${start}${kept}… (${formatBytes(kept.length + rest.length)})"`,
+  );
+}
+
+function formatBytes(bytes: number): string {
+  return bytes < 1_000_000
+    ? `${Math.round(bytes / 1000)} kB`
+    : `${(bytes / 1_000_000).toFixed(1)} MB`;
 }

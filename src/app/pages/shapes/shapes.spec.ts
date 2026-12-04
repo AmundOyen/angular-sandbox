@@ -136,7 +136,61 @@ describe('Shapes', () => {
 
       designer().resize(640, 480);
       await fixture.whenStable();
-      expect(JSON.parse(stored()!)).toMatchObject({ format: 'shape-drawing', width: 640 });
+      // Shortly after, so a drag isn't written out on every frame.
+      expect(stored()).toBeNull();
+      await vi.waitFor(() =>
+        expect(JSON.parse(stored()!)).toMatchObject({ format: 'shape-drawing', width: 640 }),
+      );
+    });
+
+    it('lets images be added, until they are turned off', async () => {
+      expect(designer().images()).toBe(true);
+      expect(element.querySelector('.add-image')).toBeTruthy();
+
+      element.querySelector<HTMLButtonElement>('.editor-header mat-slide-toggle button')!.click();
+      await fixture.whenStable();
+      expect(store.images()).toBe(false);
+      expect(element.querySelector('.add-image')).toBeNull();
+    });
+
+    it("says so when an image can't be read", async () => {
+      designer().imageError.emit('Could not read notes.txt as an image.');
+      expect(messages).toEqual(['Could not read notes.txt as an image.']);
+    });
+
+    it('warns when the drawing is too big to save', async () => {
+      const setItem = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+        throw new DOMException('Full', 'QuotaExceededError');
+      });
+      try {
+        designer().resize(640, 480);
+        await fixture.whenStable();
+        store.flush();
+        await fixture.whenStable();
+
+        expect(element.querySelector('.hint.warning')?.textContent).toContain(
+          'This drawing is too big to save in this browser',
+        );
+      } finally {
+        setItem.mockRestore();
+      }
+      designer().resize(800, 600);
+      await fixture.whenStable();
+      store.flush();
+      await fixture.whenStable();
+      expect(element.querySelector('.hint.warning')).toBeNull();
+    });
+
+    it("shows an image's data cut short in the SVG, but copies all of it", async () => {
+      const data = 'A'.repeat(3000);
+      designer().addImage({ src: `data:image/png;base64,${data}`, width: 400, height: 300 });
+      await fixture.whenStable();
+
+      const code = element.querySelector('.svg-code')!.textContent!;
+      expect(code).toContain('href="data:image/png;base64,AAAAAAAAAAAAAAAAAAAAAAAA… (3 kB)"');
+      expect(code).not.toContain(data);
+      button('Copy').click();
+      expect(copied[0]).toContain(data);
     });
 
     it('has nothing to show or export when fitting to no shapes', async () => {
@@ -165,7 +219,7 @@ describe('Shapes', () => {
       designer().setStyle({ fill: '#ff0000' });
       await fixture.whenStable();
 
-      expect(JSON.parse(stored()!).shapes[0].fill).toBe('#ff0000');
+      await vi.waitFor(() => expect(JSON.parse(stored()!).shapes[0].fill).toBe('#ff0000'));
     });
 
     it('exports it as JSON', async () => {

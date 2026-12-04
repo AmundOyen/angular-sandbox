@@ -12,6 +12,27 @@
     }
   </mat-button-toggle-group>
 
+  @if (images()) {
+    <input
+      #imageInput
+      type="file"
+      accept="image/*"
+      multiple
+      hidden
+      data-testid="image-input"
+      (change)="onImagesPicked(imageInput)"
+    />
+    <button
+      mat-stroked-button
+      class="add-image"
+      matTooltip="Add an image, or drop one on the artboard (I)"
+      (click)="pickImages()"
+    >
+      <mat-icon>add_photo_alternate</mat-icon>
+      Image
+    </button>
+  }
+
   <div class="history-tools">
     <button
       mat-icon-button
@@ -54,7 +75,7 @@
         (edited)="recordPathEdit($event)"
         [selected]="free() ? selectedNode() : null"
         (selectedChange)="selectedNode.set($event)"
-        [size]="size()"
+        [size]="freePathSize()"
       />
     </div>
 
@@ -69,6 +90,10 @@
       [snap]="snap()"
       [canUndo]="canUndo()"
       [canRedo]="canRedo()"
+      [editingMask]="editingMask()"
+      (editingMaskChange)="editingMask.set($event)"
+      [acceptImages]="images()"
+      (imageDrop)="addImageFiles($event.files, $event.at)"
       (edited)="record($event)"
       (undo)="undo()"
       (redo)="redo()"
@@ -115,27 +140,60 @@
         <h3 id="properties-heading" class="properties-title">{{ title }}</h3>
 
         @if (selectedShape(); as shape) {
-          <mat-button-toggle-group
-            class="full-width"
-            aria-label="Shape"
-            [value]="shape.kind"
-            (change)="setKind($event.value)"
-          >
-            @for (option of shapeOptions; track option.id) {
-              <mat-button-toggle
-                [value]="option.id"
-                [aria-label]="option.label"
-                [matTooltip]="option.label"
-              >
-                <mat-icon>{{ option.icon }}</mat-icon>
+          @if (shape.image; as image) {
+            <p class="image-size">{{ image.width }} × {{ image.height }} px image</p>
+            <!-- An image's outline is its mask, of any shape, or none to show all of it. -->
+            <mat-button-toggle-group
+              class="full-width"
+              aria-label="Mask"
+              [value]="image.mask?.kind ?? 'none'"
+              (change)="setMask($event.value === 'none' ? null : $event.value)"
+            >
+              <mat-button-toggle value="none" aria-label="No mask" matTooltip="No mask">
+                <mat-icon>image</mat-icon>
               </mat-button-toggle>
-            }
-          </mat-button-toggle-group>
+              @for (option of shapeOptions; track option.id) {
+                <mat-button-toggle
+                  [value]="option.id"
+                  [aria-label]="option.label + ' mask'"
+                  [matTooltip]="option.label + ' mask'"
+                >
+                  <mat-icon>{{ option.icon }}</mat-icon>
+                </mat-button-toggle>
+              }
+            </mat-button-toggle-group>
+            <button
+              mat-stroked-button
+              class="edit-mask"
+              [attr.aria-pressed]="editingMask()"
+              (click)="editMask(!editingMask())"
+            >
+              <mat-icon>{{ editingMask() ? 'check' : 'crop' }}</mat-icon>
+              {{ editingMask() ? 'Done' : 'Edit mask' }}
+            </button>
+          } @else {
+            <mat-button-toggle-group
+              class="full-width"
+              aria-label="Shape"
+              [value]="shape.kind"
+              (change)="setKind($event.value)"
+            >
+              @for (option of shapeOptions; track option.id) {
+                <mat-button-toggle
+                  [value]="option.id"
+                  [aria-label]="option.label"
+                  [matTooltip]="option.label"
+                >
+                  <mat-icon>{{ option.icon }}</mat-icon>
+                </mat-button-toggle>
+              }
+            </mat-button-toggle-group>
+          }
 
-          @if (shape.kind !== 'free') {
+          @if (hasRatio()) {
             <mat-button-toggle-group
               class="full-width ratios"
-              aria-label="Aspect ratio"
+              [attr.aria-label]="shape.image ? 'Mask aspect ratio' : 'Aspect ratio'"
               hideSingleSelectionIndicator
               [value]="shape.ratio.id"
               (change)="setRatio($event.value)"
@@ -163,13 +221,15 @@
           }
         }
 
-        <app-color-field
-          label="Fill"
-          [value]="paint.fill"
-          [mixed]="paint.fillMixed"
-          (changing)="previewStyle({ fill: $event })"
-          (changed)="commit()"
-        />
+        @if (!selectedImage()) {
+          <app-color-field
+            label="Fill"
+            [value]="paint.fill"
+            [mixed]="paint.fillMixed"
+            (changing)="previewStyle({ fill: $event })"
+            (changed)="commit()"
+          />
+        }
         <app-color-field
           label="Stroke"
           [value]="paint.stroke"
