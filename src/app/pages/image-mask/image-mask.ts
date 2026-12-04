@@ -68,6 +68,11 @@ export class ImageMask {
   protected readonly selectedNode = signal<number | null>(null);
 
   /** The selected free-form node and what can be done with it, for the node toolbar. */
+  protected readonly nodeName = computed(() => {
+    const sel = this.selected();
+    return sel ? `Node ${sel.index + 1} of ${sel.count}` : '';
+  });
+
   protected readonly selected = computed(() => {
     const index = this.selectedNode();
     const path = this.store.path();

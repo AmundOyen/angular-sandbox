@@ -116,19 +116,59 @@ h3 {
   color: var(--mat-sys-on-surface-variant);
 }
 
+.editor {
+  container: editor / inline-size;
+}
+
+// One line of fixed height whatever the node type, so the image below never moves.
 .node-tools {
+  box-sizing: border-box;
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
-  gap: 8px 12px;
+  gap: 12px;
+  height: 56px;
   margin-bottom: 12px;
-  padding: 4px 8px 4px 12px;
+  padding: 0 8px 0 12px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  white-space: nowrap;
   border-radius: var(--mat-sys-corner-medium);
   background-color: var(--mat-sys-surface-container);
 
+  > * {
+    flex: none;
+  }
+
+  app-radius-slider {
+    flex: 0 1 auto;
+    min-width: 0;
+  }
+
+  &.hidden {
+    visibility: hidden;
+  }
+
   mat-button-toggle-group {
-    max-width: 100%;
-    overflow-x: auto;
+    --mat-button-toggle-height: 40px;
+  }
+}
+
+// Narrow editors show the node types as icons; each keeps its name as a tooltip.
+@container editor (max-width: 800px) {
+  .type-label {
+    display: none;
+  }
+}
+
+// Phones: the node name is still the toolbar's accessible name.
+@container editor (max-width: 480px) {
+  .node-name {
+    display: none;
+  }
+
+  .node-tools {
+    gap: 8px;
   }
 }
 

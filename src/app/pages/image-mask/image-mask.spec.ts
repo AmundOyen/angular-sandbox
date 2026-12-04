@@ -293,10 +293,22 @@ describe('ImageMask', () => {
         await fixture.whenStable();
       });
 
-      it('appears for the selected node only', async () => {
-        expect(tools()).toBeNull();
+      const hidden = () => tools()!.classList.contains('hidden');
+
+      it('keeps its space but shows nothing until a node is selected', async () => {
+        expect(hidden()).toBe(true);
+        expect(tools()!.getAttribute('aria-hidden')).toBe('true');
+        expect(tools()!.querySelector('button')).toBeNull();
         await select(1);
+        expect(hidden()).toBe(false);
+        expect(tools()!.hasAttribute('aria-hidden')).toBe(false);
         expect(tools()!.textContent).toContain('Node 2 of 4');
+      });
+
+      it('is not there for the rectangle', async () => {
+        store.setShape('rect');
+        await fixture.whenStable();
+        expect(tools()).toBeNull();
       });
 
       it('switches the node between sharp, smooth and rounded, one undo step each', async () => {
@@ -339,7 +351,7 @@ describe('ImageMask', () => {
         button('Delete node').click();
         await fixture.whenStable();
         expect(store.path().nodes).toHaveLength(3);
-        expect(tools()).toBeNull();
+        expect(hidden()).toBe(true);
 
         await select(0);
         expect(button('Delete node').disabled).toBe(true);
