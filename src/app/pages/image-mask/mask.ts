@@ -15,9 +15,9 @@ export type MaskMode = 'crop' | 'clip';
 
 /**
  * The outline of the visible area. A circle is an ellipse filling the selected rectangle,
- * so it is round at 1:1 and oval at any other ratio.
+ * so it is round at 1:1 and oval at any other ratio. A free-form shape is drawn node by node.
  */
-export type MaskShape = 'rect' | 'circle';
+export type MaskShape = 'rect' | 'circle' | 'free';
 
 export interface ShapeOption {
   id: MaskShape;
@@ -28,6 +28,7 @@ export interface ShapeOption {
 export const SHAPE_OPTIONS: ShapeOption[] = [
   { id: 'rect', label: 'Rectangle', icon: 'crop_square' },
   { id: 'circle', label: 'Circle', icon: 'circle' },
+  { id: 'free', label: 'Free form', icon: 'polyline' },
 ];
 
 /** Smallest width or height a rectangle can have, in percent. */
@@ -217,7 +218,7 @@ export function turnRect(rect: MaskRect, imageAspect: number): MaskRect {
  * square, and at any other ratio it is an oval.
  */
 export function clipPath(rect: MaskRect, shape: MaskShape = 'rect'): string {
-  if (shape !== 'rect') {
+  if (shape === 'circle') {
     const rx = fmt(rect.width / 2);
     const ry = fmt(rect.height / 2);
     const cx = fmt(rect.x + rect.width / 2);
@@ -270,7 +271,7 @@ export function maskCss(
     '  position: relative;',
     '  overflow: hidden;',
     `  aspect-ratio: ${crop.aspectRatio};`,
-    ...(shape === 'rect' ? [] : ['  border-radius: 50%;']),
+    ...(shape === 'circle' ? ['  border-radius: 50%;'] : []),
     '}',
     '',
     '.masked-image img {',
