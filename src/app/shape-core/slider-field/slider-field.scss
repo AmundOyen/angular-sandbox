@@ -22,7 +22,7 @@
   }
 }
 
-.radius-label {
+.slider-label {
   font: var(--mat-sys-label-large);
   color: var(--mat-sys-on-surface-variant);
   white-space: nowrap;
@@ -47,7 +47,7 @@
   color: var(--mat-sys-on-surface-variant);
 }
 
-.radius-number {
+.slider-number {
   box-sizing: border-box;
   width: 72px;
   height: 36px;
@@ -71,9 +71,9 @@
   }
 }
 
-// In a phone-width editor the inline label is only for screen readers.
-@container editor (max-width: 480px) {
-  :host(.inline) .radius-number {
+// In a phone-width toolbar the inline label is only for screen readers.
+@container node-tools (max-width: 480px) {
+  :host(.inline) .slider-number {
     width: 60px;
   }
 
@@ -81,7 +81,7 @@
     display: none;
   }
 
-  :host(.inline) .radius-label {
+  :host(.inline) .slider-label {
     position: absolute;
     width: 1px;
     height: 1px;

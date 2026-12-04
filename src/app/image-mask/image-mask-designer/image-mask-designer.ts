@@ -5,31 +5,22 @@ import { MatIconModule } from '@angular/material/icon';
 import { MatSlideToggleModule } from '@angular/material/slide-toggle';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import {
-  canDeleteNode,
-  closePath,
-  deleteNode,
-  FreePath,
-  isUsable,
-  nodeType,
-  NodeType,
-  pathFromEllipse,
-  pathFromRect,
-  setMirrored,
-  setNodeType,
-  setRadius,
-  Size,
-} from '../free-path';
-import {
   fitToRatio,
+  FreePath,
   hasOrientation,
-  MaskRect,
-  MaskShape,
+  NodeToolbar,
   Orientation,
   ORIENTATION_OPTIONS,
+  pathFromEllipse,
+  pathFromRect,
+  PathSelector,
   RATIO_PRESETS,
+  RectSelector,
   SHAPE_OPTIONS,
+  Size,
   turnRect,
-} from '../mask';
+} from '../../shape-core';
+import { MaskRect, MaskShape } from '../mask';
 import {
   DEFAULT_MASK,
   EMPTY_HISTORY,
@@ -38,9 +29,6 @@ import {
   MaskValue,
   percentRatio,
 } from '../mask-value';
-import { PathSelector } from '../path-selector/path-selector';
-import { RadiusSlider } from '../radius-slider/radius-slider';
-import { RectSelector } from '../rect-selector/rect-selector';
 
 /** How many edits can be undone. */
 const HISTORY_LIMIT = 100;
@@ -56,8 +44,8 @@ const HISTORY_LIMIT = 100;
     MatIconModule,
     MatSlideToggleModule,
     MatTooltipModule,
+    NodeToolbar,
     PathSelector,
-    RadiusSlider,
     RectSelector,
   ],
   selector: 'image-mask-designer',
@@ -77,11 +65,6 @@ export class ImageMaskDesigner {
   protected readonly ratioPresets = RATIO_PRESETS;
   protected readonly shapeOptions = SHAPE_OPTIONS;
   protected readonly orientationOptions = ORIENTATION_OPTIONS;
-  protected readonly nodeTypes: { id: NodeType; label: string; icon: string }[] = [
-    { id: 'sharp', label: 'Sharp', icon: 'change_history' },
-    { id: 'smooth', label: 'Smooth', icon: 'line_curve' },
-    { id: 'rounded', label: 'Rounded', icon: 'rounded_corner' },
-  ];
 
   readonly canUndo = computed(() => this.history().undo.length > 0);
   readonly canRedo = computed(() => this.history().redo.length > 0);
@@ -97,36 +80,6 @@ export class ImageMaskDesigner {
   /** The free-form node selected in the editor, if any. */
   protected readonly selectedNode = signal<number | null>(null);
 
-  /** The selected free-form node and what can be done with it, for the node toolbar. */
-  protected readonly selected = computed(() => {
-    const index = this.selectedNode();
-    const path = this.mask().path;
-    const node = index === null ? undefined : path.nodes[index];
-    if (!this.free() || index === null || !node) {
-      return null;
-    }
-    return {
-      index,
-      node,
-      type: nodeType(node),
-      count: path.nodes.length,
-      canDelete: canDeleteNode(path),
-      // Like clicking the first node while drawing.
-      canClose: index === 0 && !path.closed && isUsable(path),
-    };
-  });
-
-  protected readonly nodeName = computed(() => {
-    const sel = this.selected();
-    return sel ? `Node ${sel.index + 1} of ${sel.count}` : '';
-  });
-
-  /** The largest radius the slider offers: half the image's shorter side. */
-  protected readonly maxRadius = computed(() => {
-    const { width, height } = this.imageSize();
-    return Math.max(1, Math.round(Math.min(width, height) / 2));
-  });
-
   /** The selection in image pixels, for the readout under the editor. */
   protected readonly pixels = computed(() => {
     const image = this.imageSize();
@@ -141,9 +94,6 @@ export class ImageMaskDesigner {
       height: Math.round((rect.height * image.height) / 100),
     };
   });
-
-  /** The path before the toolbar's radius slider started moving, so a slide is one undo step. */
-  private radiusBefore: FreePath | null = null;
 
   setShape(shape: MaskShape): void {
     const before = this.mask();
@@ -243,46 +193,6 @@ export class ImageMaskDesigner {
   protected recordRectEdit(before: MaskRect): void {
     if (before !== this.mask().rect) {
       this.record({ ...this.mask(), rect: before });
-    }
-  }
-
-  protected setSelectedType(type: NodeType): void {
-    const index = this.selectedNode();
-    if (index !== null) {
-      this.editPath(setNodeType(this.mask().path, index, type, this.imageSize()));
-    }
-  }
-
-  protected setSelectedMirrored(mirrored: boolean): void {
-    const index = this.selectedNode();
-    if (index !== null) {
-      this.editPath(setMirrored(this.mask().path, index, mirrored));
-    }
-  }
-
-  protected deleteSelected(): void {
-    const index = this.selectedNode();
-    const path = this.mask().path;
-    if (index !== null && canDeleteNode(path)) {
-      this.selectedNode.set(null);
-      this.editPath(deleteNode(path, index));
-    }
-  }
-
-  protected closeShape(): void {
-    this.editPath(closePath(this.mask().path));
-  }
-
-  protected previewRadius(index: number, radius: number): void {
-    this.radiusBefore ??= this.mask().path;
-    this.setPath(setRadius(this.mask().path, index, Math.max(1, radius)));
-  }
-
-  protected commitRadius(): void {
-    const before = this.radiusBefore;
-    this.radiusBefore = null;
-    if (before) {
-      this.recordPathEdit(before);
     }
   }
 

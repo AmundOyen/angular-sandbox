@@ -1,35 +1,41 @@
 import { Component, signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
-import { RadiusSlider } from './radius-slider';
+import { SliderField } from './slider-field';
 
 @Component({
-  imports: [RadiusSlider],
-  template: `<app-radius-slider
+  imports: [SliderField],
+  template: `<app-slider-field
+    label="Radius"
     [value]="value()"
+    [min]="min()"
     [max]="200"
+    [disabled]="disabled()"
     (changing)="moves.push($event)"
     (changed)="ends = ends + 1"
   />`,
 })
 class Host {
   readonly value = signal(20);
+  readonly min = signal(1);
+  readonly disabled = signal(false);
   readonly moves: number[] = [];
   ends = 0;
 }
 
-describe('RadiusSlider', () => {
+describe('SliderField', () => {
   it('labels the value and reports every move and the end of a slide', async () => {
     const fixture = TestBed.createComponent(Host);
     const host = fixture.componentInstance;
     const element: HTMLElement = fixture.nativeElement;
     await fixture.whenStable();
 
-    const label = element.querySelector('.radius-label') as HTMLLabelElement;
+    const label = element.querySelector('.slider-label') as HTMLLabelElement;
     const input = element.querySelector('input[type="range"]') as HTMLInputElement;
-    const number = element.querySelector('.radius-number') as HTMLInputElement;
+    const number = element.querySelector('.slider-number') as HTMLInputElement;
     expect(number.value).toBe('20');
     expect(input.getAttribute('aria-labelledby')).toBe(label.id);
     expect(label.htmlFor).toBe(number.id);
+    expect(label.textContent).toBe('Radius');
 
     for (const value of ['30', '45']) {
       input.value = value;
@@ -58,7 +64,7 @@ describe('RadiusSlider', () => {
       fixture = TestBed.createComponent(Host);
       host = fixture.componentInstance;
       await fixture.whenStable();
-      number = fixture.nativeElement.querySelector('.radius-number');
+      number = fixture.nativeElement.querySelector('.slider-number');
     });
 
     it('reports each typed value and ends the edit when committed', () => {
@@ -74,6 +80,23 @@ describe('RadiusSlider', () => {
       type('0');
       type('12.6');
       expect(host.moves).toEqual([200, 1, 13]);
+    });
+
+    it('keeps typed values above a minimum other than 1', async () => {
+      host.min.set(0);
+      await fixture.whenStable();
+      type('-4');
+      type('0');
+      expect(host.moves).toEqual([0, 0]);
+    });
+
+    it('can be disabled', async () => {
+      host.disabled.set(true);
+      await fixture.whenStable();
+      expect(number.disabled).toBe(true);
+      expect(
+        (fixture.nativeElement.querySelector('input[type="range"]') as HTMLInputElement).disabled,
+      ).toBe(true);
     });
 
     it('ignores an empty field while typing and shows the radius again when committed', () => {

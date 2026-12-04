@@ -260,7 +260,7 @@ describe('PathSelector', () => {
       slider.dispatchEvent(new Event('input'));
       await fixture.whenStable();
       expect(host.path().nodes[1].radius).toBe(15);
-      expect((document.querySelector('.radius-number') as HTMLInputElement).value).toBe('15');
+      expect((document.querySelector('.slider-number') as HTMLInputElement).value).toBe('15');
       expect(element.querySelector('.outline')!.getAttribute('d')).not.toBe(outlineBefore);
       slider.value = '20';
       slider.dispatchEvent(new Event('input'));
@@ -304,5 +304,52 @@ describe('PathSelector', () => {
       item(await openMenu(stage(), 80, 80), 'Clear shape').click();
       expect(host.path()).toEqual(EMPTY_PATH);
     });
+  });
+});
+
+@Component({
+  imports: [PathSelector],
+  template: `<app-path-selector label="Shape 1" [snap]="false" [(path)]="path" />`,
+})
+class OverlayHost {
+  readonly path = signal<FreePath>(EMPTY_PATH);
+}
+
+describe('PathSelector as an overlay', () => {
+  let fixture: ComponentFixture<OverlayHost>;
+  let element: HTMLElement;
+
+  beforeEach(async () => {
+    fixture = TestBed.createComponent(OverlayHost);
+    element = fixture.nativeElement;
+    await fixture.whenStable();
+    stage().getBoundingClientRect = () => ({ left: 0, top: 0, width: 200, height: 100 }) as DOMRect;
+  });
+
+  const stage = () => element.querySelector('.stage') as HTMLElement;
+
+  function click(x: number, y: number): void {
+    for (const type of ['pointerdown', 'pointerup']) {
+      stage().dispatchEvent(
+        new MouseEvent(type, { bubbles: true, button: 0, clientX: x * 2, clientY: y }),
+      );
+    }
+  }
+
+  it('draws without an image or shade and is named after the shape', async () => {
+    expect(element.querySelector('app-path-selector')!.classList).toContain('overlay');
+    expect(element.querySelector('img')).toBeNull();
+    expect(stage().getAttribute('aria-label')).toMatch(/^Shape 1\. Click to add nodes/);
+
+    click(10, 10);
+    click(90, 10);
+    click(50, 90);
+    stage().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    await fixture.whenStable();
+
+    expect(fixture.componentInstance.path().closed).toBe(true);
+    expect(element.querySelector('.shade-layer')).toBeNull();
+    // The closed shape can still be dragged by its inside.
+    expect(element.querySelector('.fill')).toBeTruthy();
   });
 });

@@ -172,3 +172,44 @@ img {
   padding: 4px 16px 0;
   min-width: 200px;
 }
+
+// Over a drawing instead of an image: once the shape is closed, only the shape and its nodes and
+// handles take the pointer, so clicks elsewhere reach the shapes below. While drawing, every
+// click adds a node. The primary colour stands out from the shapes' own.
+:host(.overlay) {
+  pointer-events: none;
+
+  .stage {
+    display: block;
+    width: 100%;
+    height: 100%;
+
+    &.drawing {
+      pointer-events: auto;
+    }
+  }
+
+  .node,
+  .knob,
+  .radius-knob {
+    pointer-events: auto;
+  }
+
+  .outline {
+    stroke: var(--mat-sys-primary);
+    stroke-width: 1.5;
+    filter: none;
+  }
+
+  .rubber-band {
+    stroke: var(--mat-sys-primary);
+  }
+
+  .node {
+    border-color: var(--mat-sys-primary);
+
+    &.selected {
+      border-color: #fff;
+    }
+  }
+}

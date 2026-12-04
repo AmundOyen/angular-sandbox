@@ -36,7 +36,6 @@ import {
   setNodeType,
   nodeType,
   NodeType,
-  Size,
   snapPoint,
   SnapTargets,
   snapTargets,
@@ -44,8 +43,8 @@ import {
   translatePath,
   EMPTY_PATH,
 } from '../free-path';
-import { Point } from '../mask';
-import { RadiusSlider } from '../radius-slider/radius-slider';
+import { Point, Size } from '../rect';
+import { SliderField } from '../slider-field/slider-field';
 
 type Drag =
   | { kind: 'place'; index: number; origin: Point; before: FreePath; pulling: boolean }
@@ -91,18 +90,25 @@ const BIG_STEP = 10;
  * context menu turns nodes sharp, smooth or rounded, sets a rounded corner's radius, mirrors handles, adds nodes on lines and deletes
  * nodes. Dragged points snap to the image's edges and centre and to other nodes unless snapping
  * is off or Alt is held.
+ *
+ * Without `src` it is an overlay for editing a shape drawn by something else: it fills its host,
+ * which its parent sizes and places, shows no shade, and once the shape is closed lets clicks
+ * outside it through to what is below.
  */
 @Component({
   selector: 'app-path-selector',
-  imports: [MatDividerModule, MatIconModule, MatMenuModule, RadiusSlider],
+  host: { '[class.overlay]': '!src()' },
+  imports: [MatDividerModule, MatIconModule, MatMenuModule, SliderField],
   templateUrl: './path-selector.html',
   styleUrl: './path-selector.scss',
 })
 export class PathSelector {
-  readonly src = input.required<string>();
+  readonly src = input<string>();
   readonly alt = input('');
+  /** What the shape is, for screen readers. */
+  readonly label = input('Free-form shape');
   readonly path = model.required<FreePath>();
-  /** The image's size in pixels, so rounded corners are circular however the image is shaped. */
+  /** The area's size in pixels, so rounded corners are circular however the area is shaped. */
   readonly imageSize = input<Size>({ width: 100, height: 100 });
   readonly snap = input(true);
 

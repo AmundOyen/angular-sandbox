@@ -1,6 +1,6 @@
 import { Component, signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { MaskRect } from '../mask';
+import { Rect } from '../rect';
 import { RectSelector } from './rect-selector';
 
 @Component({
@@ -8,7 +8,7 @@ import { RectSelector } from './rect-selector';
   template: `<app-rect-selector src="data:," [ratio]="ratio()" [(rect)]="rect" />`,
 })
 class Host {
-  readonly rect = signal<MaskRect>({ x: 10, y: 10, width: 40, height: 40 });
+  readonly rect = signal<Rect>({ x: 10, y: 10, width: 40, height: 40 });
   readonly ratio = signal<number | null>(null);
 }
 
@@ -81,5 +81,55 @@ describe('RectSelector', () => {
     expect(host.rect()).toEqual({ x: 11, y: 10, width: 40, height: 40 });
     selection().dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', shiftKey: true }));
     expect(host.rect()).toEqual({ x: 11, y: 10, width: 40, height: 41 });
+  });
+});
+
+@Component({
+  imports: [RectSelector],
+  template: `<app-rect-selector label="Rectangle 1" [(rect)]="rect" />`,
+})
+class OverlayHost {
+  readonly rect = signal<Rect>({ x: 10, y: 10, width: 40, height: 40 });
+}
+
+describe('RectSelector as an overlay', () => {
+  let fixture: ComponentFixture<OverlayHost>;
+  let element: HTMLElement;
+
+  function pointer(target: Element, type: string, x: number, y: number): void {
+    target.dispatchEvent(
+      new MouseEvent(type, { bubbles: true, button: 0, clientX: x * 2, clientY: y }),
+    );
+  }
+
+  beforeEach(async () => {
+    fixture = TestBed.createComponent(OverlayHost);
+    element = fixture.nativeElement;
+    await fixture.whenStable();
+    const stage = element.querySelector('.stage') as HTMLElement;
+    stage.getBoundingClientRect = () => ({ left: 0, top: 0, width: 200, height: 100 }) as DOMRect;
+  });
+
+  it('shows no image or shade and is named after the shape', () => {
+    expect(element.querySelector('app-rect-selector')!.classList).toContain('overlay');
+    expect(element.querySelector('img')).toBeNull();
+    expect(element.querySelector('.shade')).toBeNull();
+    expect(element.querySelector('.selection')!.getAttribute('aria-label')).toBe(
+      'Rectangle 1. Arrow keys move it, Shift and arrow keys resize it, Ctrl+Z undoes.',
+    );
+  });
+
+  it('leaves drags outside the rectangle to what is below, but still moves it', () => {
+    const stage = element.querySelector('.stage') as HTMLElement;
+    pointer(stage, 'pointerdown', 60, 20);
+    pointer(stage, 'pointermove', 90, 70);
+    pointer(stage, 'pointerup', 90, 70);
+    expect(fixture.componentInstance.rect()).toEqual({ x: 10, y: 10, width: 40, height: 40 });
+
+    const selection = element.querySelector('.selection') as HTMLElement;
+    pointer(selection, 'pointerdown', 20, 20);
+    pointer(selection, 'pointermove', 30, 25);
+    pointer(selection, 'pointerup', 30, 25);
+    expect(fixture.componentInstance.rect()).toEqual({ x: 20, y: 15, width: 40, height: 40 });
   });
 });

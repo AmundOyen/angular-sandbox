@@ -4,28 +4,32 @@ import { MatSliderModule } from '@angular/material/slider';
 let nextId = 0;
 
 /**
- * A slider and a number field for a rounded corner's radius in image pixels.
+ * A labelled slider and a number field for a whole number of pixels, such as a rounded corner's
+ * radius or a stroke width.
  *
  * `changing` fires on every move of the slider and every valid keystroke in the field, so the
  * shape can follow; `changed` fires once when a slide ends or the field is committed (Enter or
- * leaving it), to record the edit as one undo step. Typed values are kept between 1 and `max`.
+ * leaving it), to record the edit as one undo step. Typed values are kept between `min` and `max`.
  */
 @Component({
-  selector: 'app-radius-slider',
+  selector: 'app-slider-field',
   imports: [MatSliderModule],
-  templateUrl: './radius-slider.html',
-  styleUrl: './radius-slider.scss',
+  templateUrl: './slider-field.html',
+  styleUrl: './slider-field.scss',
 })
-export class RadiusSlider {
+export class SliderField {
+  readonly label = input.required<string>();
   readonly value = input.required<number>();
+  readonly min = input(1);
   readonly max = input.required<number>();
+  readonly disabled = input(false);
 
   readonly changing = output<number>();
   readonly changed = output<void>();
 
   private readonly id = nextId++;
-  protected readonly labelId = `radius-slider-label-${this.id}`;
-  protected readonly numberId = `radius-slider-number-${this.id}`;
+  protected readonly labelId = `slider-field-label-${this.id}`;
+  protected readonly numberId = `slider-field-number-${this.id}`;
 
   protected onNumberInput(field: HTMLInputElement): void {
     // While typing, a half-typed or empty value is left alone until it's a number.
@@ -37,11 +41,11 @@ export class RadiusSlider {
 
   protected onNumberChange(field: HTMLInputElement): void {
     this.changed.emit();
-    // Show the radius actually used, e.g. after typing more than the maximum or clearing it.
+    // Show the value actually used, e.g. after typing more than the maximum or clearing it.
     field.value = String(this.value());
   }
 
   private clamp(value: number): number {
-    return Math.min(this.max(), Math.max(1, Math.round(value)));
+    return Math.min(this.max(), Math.max(this.min(), Math.round(value)));
   }
 }

@@ -7,7 +7,6 @@ import {
   deleteNode,
   EMPTY_PATH,
   FreePath,
-  freeMaskCss,
   insertNode,
   moveHandle,
   moveNode,
@@ -102,20 +101,10 @@ describe('free-path', () => {
       );
     });
 
-    it('clips in place, or crops to the bounding box and clips inside it', () => {
-      expect(freeMaskCss('clip', triangle(), 800, 400)).toBe(
-        '.masked-image {\n  clip-path: shape(from 10% 10%, line to 90% 10%, line to 50% 90%, close);\n}\n',
+    it('writes SVG path data in pixels of the area for a pixel viewBox', () => {
+      expect(svgPathData(triangle(), true, { width: 800, height: 400 }, 'pixels')).toBe(
+        'M80 40 L720 40 L400 360 Z',
       );
-      const crop = freeMaskCss('crop', triangle(), 800, 400);
-      expect(crop).toContain('aspect-ratio: 640 / 320;');
-      expect(crop).toContain(
-        'clip-path: shape(from 0% 0%, line to 100% 0%, line to 50% 100%, close);',
-      );
-      expect(crop).toContain('width: 125%;');
-    });
-
-    it('has no CSS until there are three nodes', () => {
-      expect(freeMaskCss('clip', addNode(EMPTY_PATH, { x: 1, y: 1 }), 800, 400)).toBe('');
     });
   });
 

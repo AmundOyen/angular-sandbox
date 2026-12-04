@@ -5,9 +5,10 @@
   role="group"
   [class.drawing]="drawing()"
   [attr.aria-label]="
-    drawing()
-      ? 'Free-form shape. Click to add nodes, press Enter to close the shape.'
-      : 'Free-form shape. Tab to a node; arrow keys move it, Delete removes it. Ctrl+Z undoes.'
+    label() +
+    (drawing()
+      ? '. Click to add nodes, press Enter to close the shape.'
+      : '. Tab to a node; arrow keys move it, Delete removes it. Ctrl+Z undoes.')
   "
   [matContextMenuTriggerFor]="menu"
   (pointerdown)="onStagePointerDown($event)"
@@ -19,17 +20,19 @@
   (contextmenu)="onContextMenu($event)"
   (keydown)="onKeydown($event)"
 >
-  <img [src]="src()" [alt]="alt()" draggable="false" />
+  @if (src(); as src) {
+    <img [src]="src" [alt]="alt()" draggable="false" />
 
-  <!-- The shade stays inside the image even where a curve bulges past its edge. -->
-  <svg class="shade-layer" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
-    @if (shade()) {
-      <path class="shade" fill-rule="evenodd" [attr.d]="shade()" />
-    }
-  </svg>
+    <!-- The shade stays inside the image even where a curve bulges past its edge. -->
+    <svg class="shade-layer" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+      @if (shade()) {
+        <path class="shade" fill-rule="evenodd" [attr.d]="shade()" />
+      }
+    </svg>
+  }
 
   <svg class="overlay" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
-    @if (shade()) {
+    @if (path().closed) {
       <path class="fill" [attr.d]="outline()" (pointerdown)="startMoveShape($event)" />
     }
     <path class="outline" vector-effect="non-scaling-stroke" [attr.d]="outline()" />
@@ -178,7 +181,8 @@
             (click)="$event.stopPropagation()"
             (keydown)="onRadiusKeydown($event)"
           >
-            <app-radius-slider
+            <app-slider-field
+              label="Radius"
               [value]="node.radius ?? 0"
               [max]="maxRadius()"
               (changing)="previewRadius(index, $event)"

@@ -1,5 +1,5 @@
 import { Component, computed, ElementRef, input, model, output, viewChild } from '@angular/core';
-import { MaskRect, MIN_SIZE, moveRect, Point, rectFromPoints, resizeBy, resizeEdge } from '../mask';
+import { MIN_SIZE, moveRect, Point, Rect, rectFromPoints, resizeBy, resizeEdge } from '../rect';
 
 type Corner = 'nw' | 'ne' | 'se' | 'sw';
 type Edge = 'n' | 'e' | 's' | 'w';
@@ -13,9 +13,9 @@ type Drag = (
   | { kind: 'move'; origin: Point }
   | { kind: 'corner'; anchor: Point }
   | { kind: 'edge'; edge: Edge }
-) & { start: MaskRect };
+) & { start: Rect };
 
-/** Keyboard step in percent of the image. */
+/** Keyboard step in percent of the area. */
 const STEP = 1;
 
 /**
@@ -23,25 +23,36 @@ const STEP = 1;
  * Drag on the image to draw a new rectangle, drag inside it to move it, or drag a handle to
  * resize it. When focused, arrow keys move the rectangle and Shift+arrow keys resize it, and
  * Ctrl+Z / Ctrl+Shift+Z ask for undo and redo.
+ *
+ * Without `src` it is an overlay for editing a shape drawn by something else: it fills its host,
+ * which its parent sizes and places, shows no shade, and lets clicks outside the rectangle through
+ * to what is below instead of drawing a new one.
  */
 @Component({
   selector: 'app-rect-selector',
   templateUrl: './rect-selector.html',
   styleUrl: './rect-selector.scss',
+  host: { '[class.overlay]': 'overlay()' },
 })
 export class RectSelector {
-  readonly src = input.required<string>();
+  readonly src = input<string>();
   readonly alt = input('');
+  /** What the rectangle is, for screen readers. */
+  readonly label = input('Visible area');
   /** Width / height of the rectangle in percent space, or null for free-form. */
   readonly ratio = input<number | null>(null);
   /** Shows the visible area as an ellipse filling the rectangle. */
   readonly round = input(false);
-  readonly rect = model.required<MaskRect>();
+  readonly rect = model.required<Rect>();
 
   /** Emits the rectangle as it was before a finished edit, so the edit can be undone. */
-  readonly edited = output<MaskRect>();
+  readonly edited = output<Rect>();
   readonly undo = output<void>();
   readonly redo = output<void>();
+
+  protected readonly keyHelp = 'Arrow keys move it, Shift and arrow keys resize it, Ctrl+Z undoes.';
+
+  protected readonly overlay = computed(() => !this.src());
 
   protected readonly box = computed(() => {
     const { x, y, width, height } = this.rect();
@@ -56,7 +67,7 @@ export class RectSelector {
   private drag: Drag | null = null;
 
   protected startDraw(event: PointerEvent): void {
-    if (event.button !== 0) {
+    if (event.button !== 0 || this.overlay()) {
       return;
     }
     const anchor = this.toPoint(event);
@@ -178,11 +189,11 @@ export class RectSelector {
   }
 
   /** Dragging a corner onto its anchor would collapse the rectangle; keep the last usable one. */
-  private atLeastMinSize(rect: MaskRect): MaskRect {
+  private atLeastMinSize(rect: Rect): Rect {
     return rect.width < MIN_SIZE || rect.height < MIN_SIZE ? this.rect() : rect;
   }
 }
 
-function sameRect(a: MaskRect, b: MaskRect): boolean {
+function sameRect(a: Rect, b: Rect): boolean {
   return a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height;
 }

@@ -1,5 +1,5 @@
 import { Component, computed, input } from '@angular/core';
-import { Size } from '../free-path';
+import { Size } from '../../shape-core';
 import { MaskMode } from '../mask';
 import { maskClipPath, maskCrop, MaskValue } from '../mask-value';
 

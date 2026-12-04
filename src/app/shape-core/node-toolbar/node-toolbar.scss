@@ -1,0 +1,61 @@
+:host {
+  display: block;
+  container: node-tools / inline-size;
+}
+
+// One line of fixed height whatever the node type, so what is below never moves.
+.node-tools {
+  box-sizing: border-box;
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 12px;
+  height: 56px;
+  padding: 0 8px 0 12px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  white-space: nowrap;
+  border-radius: var(--mat-sys-corner-medium);
+  background-color: var(--mat-sys-surface-container);
+
+  > * {
+    flex: none;
+  }
+
+  app-slider-field {
+    flex: 0 1 auto;
+    min-width: 0;
+  }
+
+  &.hidden {
+    visibility: hidden;
+  }
+
+  mat-button-toggle-group {
+    --mat-button-toggle-height: 40px;
+  }
+}
+
+.node-name {
+  font: var(--mat-sys-label-large);
+  color: var(--mat-sys-on-surface-variant);
+  font-variant-numeric: tabular-nums;
+}
+
+// Narrow toolbars show the node types as icons; each keeps its name as a tooltip.
+@container node-tools (max-width: 800px) {
+  .type-label {
+    display: none;
+  }
+}
+
+// Phones: the node name is still the toolbar's accessible name.
+@container node-tools (max-width: 480px) {
+  .node-name {
+    display: none;
+  }
+
+  .node-tools {
+    gap: 8px;
+  }
+}

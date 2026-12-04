@@ -1,4 +1,4 @@
-import { cropStyles, MaskMode, MaskRect, Point } from './mask';
+import { Point, Rect, Size } from './rect';
 
 /**
  * A corner of a free-form shape, in percent of the image's width and height (0–100).
@@ -30,12 +30,6 @@ export interface FreePath {
 export type HandleSide = 'in' | 'out';
 
 export type NodeType = 'sharp' | 'smooth' | 'rounded';
-
-/** The image's size in pixels, which a radius needs to be round in percent coordinates. */
-export interface Size {
-  width: number;
-  height: number;
-}
 
 /** Treats percent as pixels, for when the image size doesn't matter. */
 const PERCENT: Size = { width: 100, height: 100 };
@@ -113,7 +107,7 @@ function updateNode(path: FreePath, index: number, change: Partial<PathNode>): F
 }
 
 /** The four corners of a rectangle, as a closed shape with sharp corners. */
-export function pathFromRect(rect: MaskRect): FreePath {
+export function pathFromRect(rect: Rect): FreePath {
   const { x, y, width, height } = rect;
   return {
     closed: true,
@@ -127,7 +121,7 @@ export function pathFromRect(rect: MaskRect): FreePath {
 }
 
 /** An ellipse filling a rectangle, as four smooth nodes at its top, right, bottom and left. */
-export function pathFromEllipse(rect: MaskRect): FreePath {
+export function pathFromEllipse(rect: Rect): FreePath {
   const rx = rect.width / 2;
   const ry = rect.height / 2;
   const cx = rect.x + rx;
@@ -388,20 +382,28 @@ export function outline(
   return { start, parts };
 }
 
-/** SVG path data in the same percent units, for a `viewBox="0 0 100 100"`. */
-export function svgPathData(path: FreePath, close = path.closed, size: Size = PERCENT): string {
+/**
+ * SVG path data in the same percent units, for a `viewBox="0 0 100 100"`, or in pixels of
+ * `size`, for a `viewBox` of that size.
+ */
+export function svgPathData(
+  path: FreePath,
+  close = path.closed,
+  size: Size = PERCENT,
+  units: 'percent' | 'pixels' = 'percent',
+): string {
   const { nodes } = path;
   if (nodes.length === 0) {
     return '';
   }
   const { start, parts } = outline(path, close, size);
-  const commands = [`M${fmt(start.x)} ${fmt(start.y)}`];
+  const pos = (p: Point) => {
+    const q = units === 'pixels' ? toPixels(p, size) : p;
+    return `${fmt(q.x)} ${fmt(q.y)}`;
+  };
+  const commands = [`M${pos(start)}`];
   for (const s of withoutClosingLine(parts, close)) {
-    commands.push(
-      s.curved
-        ? `C${fmt(s.c1.x)} ${fmt(s.c1.y)} ${fmt(s.c2.x)} ${fmt(s.c2.y)} ${fmt(s.to.x)} ${fmt(s.to.y)}`
-        : `L${fmt(s.to.x)} ${fmt(s.to.y)}`,
-    );
+    commands.push(s.curved ? `C${pos(s.c1)} ${pos(s.c2)} ${pos(s.to)}` : `L${pos(s.to)}`);
   }
   if (close && nodes.length > 2) {
     commands.push('Z');
@@ -416,7 +418,7 @@ export function svgPathData(path: FreePath, close = path.closed, size: Size = PE
  */
 export function cssShape(
   path: FreePath,
-  frame: MaskRect = { x: 0, y: 0, width: 100, height: 100 },
+  frame: Rect = { x: 0, y: 0, width: 100, height: 100 },
   size: Size = PERCENT,
 ): string {
   const { nodes } = path;
@@ -478,7 +480,7 @@ function extremes(p0: number, p1: number, p2: number, p3: number): number[] {
  * The smallest rectangle around the closed shape, curves included, limited to the image.
  * Returns null while there are too few nodes to enclose an area.
  */
-export function pathBounds(path: FreePath, size: Size = PERCENT): MaskRect | null {
+export function pathBounds(path: FreePath, size: Size = PERCENT): Rect | null {
   if (!isUsable(path)) {
     return null;
   }
@@ -825,42 +827,4 @@ export function snapPoint(point: Point, targets: SnapTargets, tolerance: Point):
   const guideX = nearest(point.x, targets.xs, tolerance.x);
   const guideY = nearest(point.y, targets.ys, tolerance.y);
   return { point: { x: guideX ?? point.x, y: guideY ?? point.y }, guideX, guideY };
-}
-
-/**
- * The CSS a developer can copy to apply a free-form mask. Clipping keeps the image in place;
- * cropping scales the shape's bounding box to fill the element and clips the shape inside it.
- */
-export function freeMaskCss(
-  mode: MaskMode,
-  path: FreePath,
-  imageWidth: number,
-  imageHeight: number,
-): string {
-  const size = { width: imageWidth, height: imageHeight };
-  const bounds = pathBounds(path, size);
-  if (!bounds) {
-    return '';
-  }
-  if (mode === 'clip') {
-    return `.masked-image {\n  clip-path: ${cssShape(path, undefined, size)};\n}\n`;
-  }
-  const crop = cropStyles(bounds, imageWidth, imageHeight);
-  return [
-    '.masked-image {',
-    '  position: relative;',
-    '  overflow: hidden;',
-    `  aspect-ratio: ${crop.aspectRatio};`,
-    `  clip-path: ${cssShape(path, bounds, size)};`,
-    '}',
-    '',
-    '.masked-image img {',
-    '  position: absolute;',
-    '  max-width: none;',
-    `  width: ${crop.width};`,
-    `  left: ${crop.left};`,
-    `  top: ${crop.top};`,
-    '}',
-    '',
-  ].join('\n');
 }

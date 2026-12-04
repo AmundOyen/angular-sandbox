@@ -1,6 +1,6 @@
-<label class="radius-label" [id]="labelId" [for]="numberId">Radius</label>
+<label class="slider-label" [id]="labelId" [for]="numberId">{{ label() }}</label>
 <div class="controls">
-  <mat-slider min="1" step="1" [max]="max()">
+  <mat-slider step="1" [min]="min()" [max]="max()" [disabled]="disabled()">
     <!-- The native input event fires on every move; valueChange only on release. -->
     <input
       #thumb
@@ -15,14 +15,15 @@
   <span class="number">
     <input
       #number
-      class="radius-number"
+      class="slider-number"
       type="number"
       inputmode="numeric"
-      min="1"
       step="1"
       [id]="numberId"
+      [min]="min()"
       [max]="max()"
       [value]="value()"
+      [disabled]="disabled()"
       (input)="onNumberInput(number)"
       (change)="onNumberChange(number)"
     />
