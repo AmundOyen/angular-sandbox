@@ -433,7 +433,11 @@ export class PathSelector {
         }
         return;
       case 'Escape':
-        this.selected.set(null);
+        // Handled only if there was a node to let go of, so a second Escape reaches the page.
+        if (index !== null) {
+          event.preventDefault();
+          this.selected.set(null);
+        }
         return;
       case 'Delete':
       case 'Backspace':

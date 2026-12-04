@@ -1,0 +1,37 @@
+<span class="color-label" [id]="labelId">{{ label() }}</span>
+<div class="controls" role="group" [attr.aria-labelledby]="labelId">
+  <!-- The native picker fires input while it moves and change when it closes. -->
+  <input
+    #picker
+    class="swatch"
+    type="color"
+    [class.none]="!value()"
+    [value]="value() ?? lastColor()"
+    [attr.aria-label]="label() + ' colour'"
+    (input)="onPick(picker)"
+    (change)="changed.emit()"
+  />
+  <input
+    #hex
+    class="hex"
+    type="text"
+    spellcheck="false"
+    autocomplete="off"
+    maxlength="7"
+    placeholder="None"
+    [id]="hexId"
+    [attr.aria-label]="label() + ' hex code'"
+    [value]="value() ?? ''"
+    (change)="onHexChange(hex)"
+  />
+  <button
+    mat-icon-button
+    class="none-toggle"
+    [attr.aria-label]="'No ' + label().toLowerCase()"
+    [attr.aria-pressed]="!value()"
+    [matTooltip]="value() ? 'No ' + label().toLowerCase() : 'Use a colour'"
+    (click)="toggleNone()"
+  >
+    <mat-icon>{{ value() ? 'format_color_reset' : 'format_color_fill' }}</mat-icon>
+  </button>
+</div>

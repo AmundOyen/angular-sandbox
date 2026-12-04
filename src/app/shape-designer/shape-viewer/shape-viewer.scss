@@ -1,0 +1,13 @@
+:host {
+  display: block;
+}
+
+.drawing {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: var(--drawing-aspect);
+  // Same height cap as the image mask preview: a tall drawing gets narrower instead of taller.
+  max-width: calc(60vh * var(--drawing-aspect));
+  margin-inline: auto;
+}

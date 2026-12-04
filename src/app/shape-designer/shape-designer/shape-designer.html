@@ -1,0 +1,225 @@
+<div class="toolbar">
+  <mat-button-toggle-group aria-label="Tool" [value]="tool()" (change)="setTool($event.value)">
+    @for (option of tools; track option.id) {
+      <mat-button-toggle
+        [value]="option.id"
+        [aria-label]="option.label"
+        [matTooltip]="option.label + ' (' + option.key + ')'"
+      >
+        <mat-icon>{{ option.icon }}</mat-icon>
+        <span class="tool-label">{{ option.label }}</span>
+      </mat-button-toggle>
+    }
+  </mat-button-toggle-group>
+
+  <div class="history-tools">
+    <button
+      mat-icon-button
+      matTooltip="Undo (Ctrl+Z)"
+      aria-label="Undo"
+      [disabled]="!canUndo()"
+      (click)="undo()"
+    >
+      <mat-icon>undo</mat-icon>
+    </button>
+    <button
+      mat-icon-button
+      matTooltip="Redo (Ctrl+Shift+Z)"
+      aria-label="Redo"
+      [disabled]="!canRedo()"
+      (click)="redo()"
+    >
+      <mat-icon>redo</mat-icon>
+    </button>
+  </div>
+
+  @if (free()) {
+    <mat-slide-toggle [checked]="snap()" (change)="snap.set($event.checked)">Snap</mat-slide-toggle>
+  }
+</div>
+
+<div class="workspace">
+  <div class="board">
+    <!-- The node toolbar always takes its space, so selecting a node doesn't move the artboard;
+         the hint shows there while no node is selected. -->
+    <div class="context">
+      <p class="hint" [class.covered]="nodeSelected()">{{ hint() }}</p>
+      <app-node-toolbar
+        [path]="freePath()"
+        (pathChange)="setPath($event)"
+        (edited)="recordPathEdit($event)"
+        [selected]="free() ? selectedNode() : null"
+        (selectedChange)="selectedNode.set($event)"
+        [size]="size()"
+      />
+    </div>
+
+    <app-shape-canvas
+      [drawing]="drawing()"
+      (drawingChange)="drawing.set($event)"
+      [selected]="selected()"
+      (selectedChange)="select($event)"
+      [(selectedNode)]="selectedNode"
+      [(tool)]="tool"
+      [template]="template()"
+      [snap]="snap()"
+      [canUndo]="canUndo()"
+      [canRedo]="canRedo()"
+      (edited)="record($event)"
+      (undo)="undo()"
+      (redo)="redo()"
+    />
+
+    <p class="readout" aria-live="polite">
+      @if (selectedShape(); as shape) {
+        @if (pixels(); as px) {
+          {{ shape.name }}: x {{ px.x }}, y {{ px.y }} · {{ px.width }} × {{ px.height }} px{{
+            shape.kind === 'free' ? ' · ' + shape.path.nodes.length + ' nodes' : ''
+          }}
+        } @else {
+          {{ shape.name }}: add at least 3 nodes to close the shape.
+        }
+      } @else {
+        {{ drawing().shapes.length }} {{ drawing().shapes.length === 1 ? 'shape' : 'shapes' }} ·
+        {{ drawing().width }} × {{ drawing().height }} px artboard
+      }
+    </p>
+  </div>
+
+  <div class="side">
+    <app-shape-layers
+      [shapes]="drawing().shapes"
+      [size]="size()"
+      [background]="drawing().background"
+      [selected]="selected()"
+      (selectedChange)="select($event)"
+      (moveTo)="moveTo($event.id, $event.index)"
+      (arrange)="arrange($event)"
+      (duplicate)="duplicate()"
+      (delete)="deleteSelected()"
+    />
+
+    <section class="properties" aria-labelledby="properties-heading">
+      @if (selectedShape(); as shape) {
+        <h3 id="properties-heading" class="properties-title">{{ shape.name }}</h3>
+
+        <mat-button-toggle-group
+          class="full-width"
+          aria-label="Shape"
+          [value]="shape.kind"
+          (change)="setKind($event.value)"
+        >
+          @for (option of shapeOptions; track option.id) {
+            <mat-button-toggle
+              [value]="option.id"
+              [aria-label]="option.label"
+              [matTooltip]="option.label"
+            >
+              <mat-icon>{{ option.icon }}</mat-icon>
+            </mat-button-toggle>
+          }
+        </mat-button-toggle-group>
+
+        @if (shape.kind !== 'free') {
+          <mat-button-toggle-group
+            class="full-width ratios"
+            aria-label="Aspect ratio"
+            hideSingleSelectionIndicator
+            [value]="shape.ratio.id"
+            (change)="setRatio($event.value)"
+          >
+            @for (preset of ratioPresets; track preset.id) {
+              <mat-button-toggle [value]="preset.id">{{ preset.label }}</mat-button-toggle>
+            }
+          </mat-button-toggle-group>
+
+          @if (orientable()) {
+            <mat-button-toggle-group
+              class="full-width"
+              aria-label="Orientation"
+              [value]="shape.orientation"
+              (change)="setOrientation($event.value)"
+            >
+              @for (orientation of orientationOptions; track orientation.id) {
+                <mat-button-toggle [value]="orientation.id">
+                  <mat-icon>{{ orientation.icon }}</mat-icon>
+                  {{ orientation.label }}
+                </mat-button-toggle>
+              }
+            </mat-button-toggle-group>
+          }
+        }
+
+        <app-color-field
+          label="Fill"
+          [value]="shape.fill"
+          (changing)="previewStyle({ fill: $event })"
+          (changed)="commit()"
+        />
+        <app-color-field
+          label="Stroke"
+          [value]="shape.stroke"
+          (changing)="previewStyle({ stroke: $event })"
+          (changed)="commit()"
+        />
+        <app-slider-field
+          label="Stroke width"
+          [value]="shape.strokeWidth"
+          [min]="1"
+          [max]="maxStrokeWidth"
+          [disabled]="!shape.stroke"
+          (changing)="previewStyle({ strokeWidth: $event })"
+          (changed)="commit()"
+        />
+      } @else {
+        <h3 id="properties-heading" class="properties-title">Artboard</h3>
+
+        <div class="artboard-size">
+          <label class="size-field">
+            <span class="size-label">Width</span>
+            <input
+              #widthField
+              class="size-input"
+              type="number"
+              inputmode="numeric"
+              step="1"
+              [min]="minSize().width"
+              [max]="maxArtboardSize"
+              [value]="drawing().width"
+              (change)="onSizeChange(widthField, 'width')"
+            />
+          </label>
+          <span class="times" aria-hidden="true">×</span>
+          <label class="size-field">
+            <span class="size-label">Height</span>
+            <input
+              #heightField
+              class="size-input"
+              type="number"
+              inputmode="numeric"
+              step="1"
+              [min]="minSize().height"
+              [max]="maxArtboardSize"
+              [value]="drawing().height"
+              (change)="onSizeChange(heightField, 'height')"
+            />
+          </label>
+          <span class="unit" aria-hidden="true">px</span>
+        </div>
+        @if (drawing().shapes.length) {
+          <p class="size-hint">
+            Shapes keep their size in pixels. The artboard can't be smaller than
+            {{ minSize().width }} × {{ minSize().height }} px, where they reach.
+          </p>
+        }
+
+        <app-color-field
+          label="Background"
+          [value]="drawing().background"
+          (changing)="previewBackground($event)"
+          (changed)="commit()"
+        />
+      }
+    </section>
+  </div>
+</div>

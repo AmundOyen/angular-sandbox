@@ -1,0 +1,100 @@
+<h1>Shapes</h1>
+
+<input
+  #drawingInput
+  type="file"
+  accept="application/json,.json"
+  hidden
+  data-testid="drawing-input"
+  (change)="onDrawingSelected($event)"
+/>
+
+<div class="file-bar">
+  <mat-icon>draw</mat-icon>
+  <span class="file-name">Drawing</span>
+  <span class="file-size">
+    {{ store.drawing().width }} × {{ store.drawing().height }} px · {{ shapeCount() }}
+    {{ shapeCount() === 1 ? 'shape' : 'shapes' }}
+  </span>
+  <span class="spacer"></span>
+  <button mat-button matTooltip="Load a drawing saved as JSON" (click)="drawingInput.click()">
+    <mat-icon>upload</mat-icon>
+    Import
+  </button>
+  <button mat-button matTooltip="Save the drawing as JSON" (click)="exportDrawing()">
+    <mat-icon>download</mat-icon>
+    Export
+  </button>
+  <button mat-button [disabled]="shapeCount() === 0" (click)="clear()">
+    <mat-icon>delete_sweep</mat-icon>
+    Clear
+  </button>
+</div>
+
+<section class="editor" aria-labelledby="editor-heading">
+  <h2 id="editor-heading">Drawing</h2>
+  <shape-designer
+    [(drawing)]="store.drawing"
+    [(history)]="store.history"
+    [(snap)]="store.snap"
+    [(selected)]="store.selected"
+  />
+  <p class="hint">The drawing is saved in this browser and is still here after a reload.</p>
+</section>
+
+<div class="output">
+  <section class="preview" aria-labelledby="preview-heading">
+    <h2 id="preview-heading">Preview</h2>
+
+    <mat-button-toggle-group
+      aria-label="Preview area"
+      [value]="store.fit()"
+      (change)="store.fit.set($event.value)"
+    >
+      <mat-button-toggle value="canvas">Artboard</mat-button-toggle>
+      <mat-button-toggle value="content">Fit to shapes</mat-button-toggle>
+    </mat-button-toggle-group>
+
+    <div class="preview-frame">
+      <shape-viewer [drawing]="store.drawing()" [fit]="store.fit()">
+        <p class="empty-preview">The preview appears once there is a shape.</p>
+      </shape-viewer>
+    </div>
+  </section>
+
+  <section class="code" aria-labelledby="svg-heading">
+    <div class="code-header">
+      <h2 id="svg-heading">SVG</h2>
+      <div class="code-actions">
+        <button
+          mat-stroked-button
+          [disabled]="!svg()"
+          [cdkCopyToClipboard]="svg()"
+          (cdkCopyToClipboardCopied)="onCopied($event)"
+        >
+          <mat-icon>content_copy</mat-icon>
+          Copy
+        </button>
+        <button
+          mat-stroked-button
+          matTooltip="Download as SVG"
+          [disabled]="!svg()"
+          (click)="downloadSvg()"
+        >
+          <mat-icon>download</mat-icon>
+          SVG
+        </button>
+        <button
+          mat-stroked-button
+          matTooltip="Download as PNG"
+          [disabled]="!svg()"
+          (click)="downloadPng()"
+        >
+          <mat-icon>download</mat-icon>
+          PNG
+        </button>
+      </div>
+    </div>
+    <pre class="svg-code"><code>{{ svg() }}</code></pre>
+  </section>
+</div>

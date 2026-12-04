@@ -1,0 +1,97 @@
+:host {
+  display: block;
+  max-width: 1200px;
+}
+
+h2 {
+  font: var(--mat-sys-title-large);
+  margin: 0 0 4px;
+}
+
+.hint {
+  color: var(--mat-sys-on-surface-variant);
+  margin: 12px 0 0;
+}
+
+.file-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 16px;
+  padding: 8px 8px 8px 16px;
+  border-radius: var(--mat-sys-corner-medium);
+  background-color: var(--mat-sys-surface-container);
+}
+
+.file-name {
+  font: var(--mat-sys-title-small);
+}
+
+.file-size {
+  color: var(--mat-sys-on-surface-variant);
+  font-variant-numeric: tabular-nums;
+}
+
+.spacer {
+  flex: 1 1 auto;
+}
+
+.output {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 32px;
+  margin-top: 32px;
+
+  @media (max-width: 900px) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.empty-preview {
+  margin: 0;
+  padding: 32px 0;
+  text-align: center;
+  color: var(--mat-sys-on-surface-variant);
+}
+
+.preview-frame {
+  margin: 12px 0 0;
+  padding: 16px;
+  border-radius: var(--mat-sys-corner-medium);
+  // Checkerboard so transparent areas are visible.
+  background:
+    repeating-conic-gradient(var(--mat-sys-surface-container-high) 0 25%, transparent 0 50%) 0 0 /
+      16px 16px,
+    var(--mat-sys-surface-container-lowest);
+}
+
+.code-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.code-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.svg-code {
+  margin: 0;
+  padding: 16px;
+  max-height: 480px;
+  overflow: auto;
+  border-radius: var(--mat-sys-corner-medium);
+  background-color: var(--mat-sys-surface-container-highest);
+  font:
+    13px/1.5 ui-monospace,
+    SFMono-Regular,
+    Menlo,
+    Consolas,
+    monospace;
+}

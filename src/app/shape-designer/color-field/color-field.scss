@@ -1,0 +1,94 @@
+:host {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.color-label {
+  font: var(--mat-sys-label-large);
+  color: var(--mat-sys-on-surface-variant);
+  white-space: nowrap;
+}
+
+.controls {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.swatch {
+  box-sizing: border-box;
+  width: 36px;
+  height: 36px;
+  padding: 2px;
+  border: 1px solid var(--mat-sys-outline);
+  border-radius: var(--mat-sys-corner-extra-small);
+  background: transparent;
+  cursor: pointer;
+
+  &::-webkit-color-swatch-wrapper {
+    padding: 0;
+  }
+
+  // Separate rules: a browser drops a whole selector list with a pseudo-element it doesn't know.
+  &::-webkit-color-swatch {
+    border: none;
+    border-radius: 2px;
+  }
+
+  &::-moz-color-swatch {
+    border: none;
+    border-radius: 2px;
+  }
+
+  // No colour: a red line across, as in most drawing tools.
+  &.none {
+    background: linear-gradient(
+      to top right,
+      transparent calc(50% - 1px),
+      var(--mat-sys-error) calc(50% - 1px) calc(50% + 1px),
+      transparent calc(50% + 1px)
+    );
+
+    &::-webkit-color-swatch {
+      visibility: hidden;
+    }
+
+    &::-moz-color-swatch {
+      visibility: hidden;
+    }
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--mat-sys-primary);
+    outline-offset: 1px;
+  }
+}
+
+.hex {
+  box-sizing: border-box;
+  width: 84px;
+  height: 36px;
+  padding: 0 8px;
+  border: 1px solid var(--mat-sys-outline);
+  border-radius: var(--mat-sys-corner-extra-small);
+  background: transparent;
+  color: var(--mat-sys-on-surface);
+  font:
+    14px/1 ui-monospace,
+    SFMono-Regular,
+    Menlo,
+    Consolas,
+    monospace;
+
+  &:hover {
+    border-color: var(--mat-sys-on-surface);
+  }
+
+  &:focus {
+    outline: 2px solid var(--mat-sys-primary);
+    outline-offset: -1px;
+    border-color: transparent;
+  }
+}

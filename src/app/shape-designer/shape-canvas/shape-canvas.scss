@@ -1,0 +1,48 @@
+:host {
+  display: block;
+}
+
+// The artboard keeps its aspect ratio and fits the width, but never gets taller than 70% of the
+// window: a tall artboard gets narrower instead.
+.stage {
+  position: relative;
+  width: 100%;
+  max-width: calc(70vh * var(--artboard-aspect));
+  aspect-ratio: var(--artboard-aspect);
+  margin-inline: auto;
+  touch-action: none;
+  user-select: none;
+  outline: 1px solid var(--mat-sys-outline-variant);
+
+  &:focus {
+    outline-color: var(--mat-sys-primary);
+  }
+
+  &.drawing-tool {
+    cursor: crosshair;
+  }
+
+  // A checkerboard shows where the artboard is transparent.
+  &.transparent {
+    background:
+      repeating-conic-gradient(var(--mat-sys-surface-container-high) 0 25%, transparent 0 50%) 0 0 /
+        16px 16px,
+      var(--mat-sys-surface-container-lowest);
+  }
+}
+
+// Scales uniformly with the stage, so strokes keep their width relative to the artboard.
+.artwork {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+// The editors lie over the artboard; outside the selected shape they let clicks through.
+app-rect-selector,
+app-path-selector {
+  position: absolute;
+  inset: 0;
+}

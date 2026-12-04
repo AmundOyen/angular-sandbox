@@ -1,0 +1,391 @@
+import { addNode, closePath, EMPTY_PATH, FreePath, pathBounds, RATIO_PRESETS } from '../shape-core';
+import {
+  arrangeShape,
+  contentBounds,
+  convertShape,
+  createShape,
+  DEFAULT_TEMPLATE,
+  Drawing,
+  drawingToSvg,
+  duplicateShape,
+  EMPTY_DRAWING,
+  minArtboardSize,
+  moveShapeTo,
+  nextShapeName,
+  resizeArtboard,
+  setShapeOrientation,
+  setShapeRatio,
+  Shape,
+  shapeGraphic,
+} from './drawing';
+
+const SIZE = { width: 800, height: 600 };
+const ratio = (id: string) => RATIO_PRESETS.find((preset) => preset.id === id)!;
+
+/** A rectangle at 80, 60 that is 320 × 240 px on the 800 × 600 artboard. */
+function shape(change: Partial<Shape> = {}): Shape {
+  return {
+    id: 'r',
+    name: 'Rectangle 1',
+    kind: 'rect',
+    rect: { x: 10, y: 10, width: 40, height: 40 },
+    path: EMPTY_PATH,
+    ...DEFAULT_TEMPLATE,
+    ...change,
+  };
+}
+
+/** A closed triangle around 160, 120 to 560, 480 px. */
+function triangle(): FreePath {
+  return closePath(
+    [
+      { x: 20, y: 20 },
+      { x: 70, y: 25 },
+      { x: 50, y: 80 },
+    ].reduce(addNode, EMPTY_PATH),
+  );
+}
+
+function drawing(...shapes: Shape[]): Drawing {
+  return { ...EMPTY_DRAWING, shapes };
+}
+
+const ids = (d: Drawing) => d.shapes.map((s) => s.id);
+
+describe('nextShapeName', () => {
+  it('numbers shapes of each kind on from the highest number', () => {
+    const shapes = [
+      shape({ name: 'Rectangle 1' }),
+      shape({ name: 'Rectangle 3' }),
+      shape({ name: 'Circle 1', kind: 'circle' }),
+      shape({ name: 'Logo' }),
+    ];
+    expect(nextShapeName('rect', shapes)).toBe('Rectangle 4');
+    expect(nextShapeName('circle', shapes)).toBe('Circle 2');
+    expect(nextShapeName('free', shapes)).toBe('Free form 1');
+    expect(nextShapeName('rect', [])).toBe('Rectangle 1');
+  });
+});
+
+describe('createShape', () => {
+  it('names a new shape after its kind and paints it like the template', () => {
+    const rect = { x: 5, y: 5, width: 10, height: 10 };
+    const created = createShape(
+      drawing(shape()),
+      'circle',
+      { rect },
+      {
+        ...DEFAULT_TEMPLATE,
+        fill: '#ff0000',
+      },
+    );
+
+    expect(created.id).toMatch(/^shape-/);
+    expect(created).toEqual(
+      expect.objectContaining({ name: 'Circle 1', kind: 'circle', rect, path: EMPTY_PATH }),
+    );
+    expect(created.fill).toBe('#ff0000');
+  });
+});
+
+describe('duplicateShape', () => {
+  it('puts a copy just above the original, 10 px down and to the right', () => {
+    const d = drawing(shape({ id: 'a' }), shape({ id: 'b', name: 'Rectangle 2' }));
+    const result = duplicateShape(d, 'a');
+
+    expect(ids(result.drawing)).toEqual(['a', result.id, 'b']);
+    const copy = result.drawing.shapes[1];
+    expect(copy.name).toBe('Rectangle 1 copy');
+    expect(copy.rect.x).toBeCloseTo(11.25);
+    expect(copy.rect.y).toBeCloseTo(10 + 100 / 60);
+    expect(copy.rect.width).toBe(40);
+  });
+
+  it('moves the nodes of a free-form copy', () => {
+    const d = drawing(shape({ kind: 'free', name: 'Free form 1', path: triangle() }));
+    const copy = duplicateShape(d, 'r').drawing.shapes[1];
+
+    expect(copy.path.nodes[0].x).toBeCloseTo(21.25);
+    expect(copy.path.closed).toBe(true);
+  });
+
+  it('leaves the drawing alone for an unknown shape', () => {
+    const d = drawing(shape());
+    expect(duplicateShape(d, 'nope')).toEqual({ drawing: d });
+  });
+});
+
+describe('arrangeShape', () => {
+  const d = drawing(shape({ id: 'a' }), shape({ id: 'b' }), shape({ id: 'c' }));
+
+  it('brings a shape forward or to the front', () => {
+    expect(ids(arrangeShape(d, 'b', 'forward'))).toEqual(['a', 'c', 'b']);
+    expect(ids(arrangeShape(d, 'a', 'front'))).toEqual(['b', 'c', 'a']);
+  });
+
+  it('sends a shape backward or to the back', () => {
+    expect(ids(arrangeShape(d, 'b', 'backward'))).toEqual(['b', 'a', 'c']);
+    expect(ids(arrangeShape(d, 'c', 'back'))).toEqual(['c', 'a', 'b']);
+  });
+
+  it('returns the same drawing when the shape cannot move that way', () => {
+    expect(arrangeShape(d, 'c', 'forward')).toBe(d);
+    expect(arrangeShape(d, 'a', 'back')).toBe(d);
+    expect(arrangeShape(d, 'nope', 'front')).toBe(d);
+  });
+
+  it('keeps a moved index inside the list', () => {
+    expect(ids(moveShapeTo(d, 'a', 99))).toEqual(['b', 'c', 'a']);
+    expect(ids(moveShapeTo(d, 'c', -5))).toEqual(['c', 'a', 'b']);
+  });
+});
+
+describe('convertShape', () => {
+  it('turns a rectangle into a free-form shape with the same outline', () => {
+    const free = convertShape(shape(), 'free', SIZE, []);
+
+    expect(free.kind).toBe('free');
+    expect(free.name).toBe('Free form 1');
+    expect(free.path.closed).toBe(true);
+    expect(free.path.nodes).toHaveLength(4);
+    expect(pathBounds(free.path, SIZE)).toEqual({ x: 10, y: 10, width: 40, height: 40 });
+  });
+
+  it('turns a circle into a free-form shape around the same box', () => {
+    const free = convertShape(shape({ kind: 'circle', name: 'Circle 1' }), 'free', SIZE, []);
+    const bounds = pathBounds(free.path, SIZE)!;
+
+    expect(bounds.x).toBeCloseTo(10);
+    expect(bounds.y).toBeCloseTo(10);
+    expect(bounds.width).toBeCloseTo(40);
+    expect(bounds.height).toBeCloseTo(40);
+  });
+
+  it('turns a free-form shape into a rectangle filling the box around it', () => {
+    const free = shape({ kind: 'free', name: 'Logo', path: triangle() });
+    const rect = convertShape(free, 'rect', SIZE, []);
+
+    expect(rect.name).toBe('Logo');
+    expect(rect.rect).toEqual({ x: 20, y: 20, width: 50, height: 60 });
+  });
+
+  it('numbers an automatic name among the other shapes of the new kind', () => {
+    const others = [shape({ id: 'c', kind: 'circle', name: 'Circle 1' })];
+    const circle = convertShape(shape(), 'circle', SIZE, others);
+
+    expect(circle.name).toBe('Circle 2');
+    expect(circle.rect).toEqual(shape().rect);
+  });
+
+  it('returns the same shape for its own kind', () => {
+    const rect = shape();
+    expect(convertShape(rect, 'rect', SIZE, [])).toBe(rect);
+  });
+});
+
+describe('setShapeRatio', () => {
+  it('shrinks the rectangle around its centre to the ratio in pixels', () => {
+    // 320 × 240 px becomes 240 × 240 px.
+    const square = setShapeRatio(shape(), ratio('1:1'), SIZE);
+
+    expect(square.ratio.id).toBe('1:1');
+    expect(square.rect.x).toBeCloseTo(15);
+    expect(square.rect.y).toBeCloseTo(10);
+    expect(square.rect.width * 8).toBeCloseTo(240);
+    expect(square.rect.height * 6).toBeCloseTo(240);
+  });
+});
+
+describe('setShapeOrientation', () => {
+  it('turns a 4:3 rectangle to portrait and back without shrinking it', () => {
+    const landscape = setShapeRatio(shape(), ratio('4:3'), SIZE);
+    const portrait = setShapeOrientation(landscape, 'portrait', SIZE);
+
+    expect(portrait.orientation).toBe('portrait');
+    expect(portrait.rect.width * 8).toBeCloseTo(240);
+    expect(portrait.rect.height * 6).toBeCloseTo(320);
+
+    const back = setShapeOrientation(portrait, 'landscape', SIZE).rect;
+    expect(back.x).toBeCloseTo(10);
+    expect(back.y).toBeCloseTo(10);
+    expect(back.width).toBeCloseTo(40);
+    expect(back.height).toBeCloseTo(40);
+  });
+});
+
+describe('resizeArtboard', () => {
+  const d = drawing(shape());
+
+  it('keeps the shapes where they are in pixels', () => {
+    const bigger = resizeArtboard(d, 1600, 1200);
+
+    expect(bigger.width).toBe(1600);
+    expect(bigger.height).toBe(1200);
+    expect(bigger.shapes[0].rect).toEqual({ x: 5, y: 5, width: 20, height: 20 });
+  });
+
+  it('scales free-form nodes the same way', () => {
+    const free = drawing(shape({ kind: 'free', path: triangle() }));
+    const wider = resizeArtboard(free, 1600, 600);
+
+    expect(wider.shapes[0].path.nodes.map((n) => n.x)).toEqual([10, 35, 25]);
+    expect(wider.shapes[0].path.nodes.map((n) => n.y)).toEqual([20, 25, 80]);
+  });
+
+  it("doesn't get smaller than the shapes reach", () => {
+    expect(minArtboardSize(d)).toEqual({ width: 400, height: 300 });
+
+    const smallest = resizeArtboard(d, 100, 100);
+    expect([smallest.width, smallest.height]).toEqual([400, 300]);
+    expect(smallest.shapes[0].rect).toEqual({ x: 20, y: 20, width: 80, height: 80 });
+  });
+
+  it("doesn't get bigger than the largest artboard, and rounds to whole pixels", () => {
+    expect(resizeArtboard(d, 9000, 600.4).width).toBe(4000);
+    expect(resizeArtboard(d, 9000, 600.4).height).toBe(600);
+  });
+
+  it('returns the same drawing for the same size', () => {
+    expect(resizeArtboard(d, 800, 600)).toBe(d);
+  });
+
+  it('allows any size without shapes', () => {
+    expect(minArtboardSize(EMPTY_DRAWING)).toEqual({ width: 1, height: 1 });
+  });
+});
+
+describe('shapeGraphic', () => {
+  const paint = { fill: '#90caf9', stroke: '#1565c0', strokeWidth: 2 };
+
+  it('draws a rectangle in artboard pixels', () => {
+    expect(shapeGraphic(shape(), SIZE)).toEqual({
+      id: 'r',
+      paint,
+      element: 'rect',
+      x: 80,
+      y: 60,
+      width: 320,
+      height: 240,
+    });
+  });
+
+  it('draws a circle as an ellipse filling its box', () => {
+    expect(shapeGraphic(shape({ kind: 'circle' }), SIZE)).toEqual({
+      id: 'r',
+      paint,
+      element: 'ellipse',
+      cx: 240,
+      cy: 180,
+      rx: 160,
+      ry: 120,
+    });
+  });
+
+  it('draws a free-form shape as a path in pixels', () => {
+    expect(shapeGraphic(shape({ kind: 'free', path: triangle() }), SIZE)).toEqual({
+      id: 'r',
+      paint,
+      element: 'path',
+      d: 'M160 120 L560 150 L400 480 Z',
+    });
+  });
+
+  it('paints no fill or stroke as none', () => {
+    const graphic = shapeGraphic(shape({ fill: null, stroke: null }), SIZE);
+    expect(graphic?.paint).toEqual({ fill: 'none', stroke: 'none', strokeWidth: 2 });
+  });
+
+  it('draws nothing for a free-form shape with a single node', () => {
+    const dot = shape({ kind: 'free', path: addNode(EMPTY_PATH, { x: 50, y: 50 }) });
+    expect(shapeGraphic(dot, SIZE)).toBeNull();
+  });
+});
+
+describe('contentBounds', () => {
+  it('is null without shapes', () => {
+    expect(contentBounds(EMPTY_DRAWING)).toBeNull();
+  });
+
+  it('includes half the stroke, in whole pixels', () => {
+    expect(contentBounds(drawing(shape()))).toEqual({ x: 79, y: 59, width: 322, height: 242 });
+    expect(contentBounds(drawing(shape({ stroke: null })))).toEqual({
+      x: 80,
+      y: 60,
+      width: 320,
+      height: 240,
+    });
+  });
+
+  it('covers every shape', () => {
+    const circle = shape({
+      kind: 'circle',
+      stroke: null,
+      rect: { x: 60, y: 50, width: 20, height: 20 },
+    });
+    expect(contentBounds(drawing(shape({ stroke: null }), circle))).toEqual({
+      x: 80,
+      y: 60,
+      width: 560,
+      height: 360,
+    });
+  });
+
+  it("doesn't reach past the artboard", () => {
+    const full = shape({ rect: { x: 0, y: 0, width: 100, height: 100 }, strokeWidth: 10 });
+    expect(contentBounds(drawing(full))).toEqual({ x: 0, y: 0, width: 800, height: 600 });
+  });
+
+  it('covers an open free-form line', () => {
+    const line = [
+      { x: 10, y: 10 },
+      { x: 50, y: 50 },
+    ].reduce(addNode, EMPTY_PATH);
+    expect(contentBounds(drawing(shape({ kind: 'free', path: line })))).toEqual({
+      x: 79,
+      y: 59,
+      width: 322,
+      height: 242,
+    });
+  });
+});
+
+describe('drawingToSvg', () => {
+  it('writes the artboard and its shapes, bottom first', () => {
+    const circle = shape({ id: 'c', kind: 'circle', fill: '#e53935', stroke: null });
+    expect(drawingToSvg(drawing(shape(), circle))).toBe(
+      [
+        '<svg xmlns="http://www.w3.org/2000/svg" width="800" height="600" viewBox="0 0 800 600">',
+        '  <rect x="0" y="0" width="800" height="600" fill="#ffffff"/>',
+        '  <rect x="80" y="60" width="320" height="240" fill="#90caf9" stroke="#1565c0" stroke-width="2"/>',
+        '  <ellipse cx="240" cy="180" rx="160" ry="120" fill="#e53935"/>',
+        '</svg>',
+        '',
+      ].join('\n'),
+    );
+  });
+
+  it('crops to the shapes', () => {
+    const svg = drawingToSvg(drawing(shape()), 'content');
+
+    expect(svg).toContain('width="322" height="242" viewBox="79 59 322 242"');
+    expect(svg).toContain('<rect x="79" y="59" width="322" height="242" fill="#ffffff"/>');
+  });
+
+  it('is empty when cropping to no shapes', () => {
+    expect(drawingToSvg(EMPTY_DRAWING, 'content')).toBe('');
+    expect(drawingToSvg(EMPTY_DRAWING, 'canvas')).toContain('fill="#ffffff"');
+  });
+
+  it('leaves out a transparent background and an unfilled shape', () => {
+    const svg = drawingToSvg({ ...drawing(shape({ fill: null })), background: null });
+
+    expect(svg).not.toContain('<rect x="0"');
+    expect(svg).toContain('fill="none" stroke="#1565c0"');
+  });
+
+  it('escapes a title', () => {
+    expect(drawingToSvg(drawing(), 'canvas', 'A & "B" <c>')).toContain(
+      '<title>A &amp; &quot;B&quot; &lt;c></title>',
+    );
+  });
+});
