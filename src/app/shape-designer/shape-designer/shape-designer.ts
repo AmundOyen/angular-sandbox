@@ -244,11 +244,8 @@ export class ShapeDesigner {
   /** The area the selected shapes cover in artboard pixels, for the readout under the artboard. */
   protected readonly pixels = computed(() => {
     const size = this.size();
-    // An image's own size, which is what resizing it changes, rather than what its mask shows.
-    const rect =
-      this.selectedImage() && !this.editingMask()
-        ? this.selectedShape()!.rect
-        : selectionBounds(this.drawing(), this.selected());
+    // What an image shows, which may be less than the image.
+    const rect = selectionBounds(this.drawing(), this.selected());
     if (!rect) {
       return null;
     }

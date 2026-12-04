@@ -50,13 +50,14 @@
 
   @if (single(); as shape) {
     @if (maskEditor(); as editor) {
-      <!-- The mask is edited in percent of the image, so its editor lies over the image. -->
+      <!-- The mask is edited in percent of the part of the image on the artboard, so its editor
+           lies over that part and keeps the mask inside it. -->
       <div
         class="mask-frame"
-        [style.left.%]="shape.rect.x"
-        [style.top.%]="shape.rect.y"
-        [style.width.%]="shape.rect.width"
-        [style.height.%]="shape.rect.height"
+        [style.left.%]="editor.frame.x"
+        [style.top.%]="editor.frame.y"
+        [style.width.%]="editor.frame.width"
+        [style.height.%]="editor.frame.height"
       >
         @if (editor.mask.kind === 'free') {
           <app-path-selector
@@ -66,9 +67,9 @@
             [canUndo]="canUndo()"
             [canRedo]="canRedo()"
             [path]="editor.mask.path"
-            (pathChange)="setMaskPath(shape.id, $event)"
+            (pathChange)="setMaskPath(shape.id, editor.part, $event)"
             [(selected)]="selectedNode"
-            (edited)="recordMaskPath(shape.id, $event)"
+            (edited)="recordMaskPath(shape.id, editor.part, $event)"
             (undo)="undo.emit()"
             (redo)="redo.emit()"
           />
@@ -79,8 +80,8 @@
             [round]="editor.mask.kind === 'circle'"
             [snap]="snap()"
             [rect]="editor.mask.rect"
-            (rectChange)="setMaskRect(shape.id, $event)"
-            (edited)="recordMaskRect(shape.id, $event)"
+            (rectChange)="setMaskRect(shape.id, editor.part, $event)"
+            (edited)="recordMaskRect(shape.id, editor.part, $event)"
             (undo)="undo.emit()"
             (redo)="redo.emit()"
           />
@@ -98,6 +99,19 @@
         (pathChange)="setPath(shape.id, $event)"
         [(selected)]="selectedNode"
         (edited)="recordPath(shape.id, $event)"
+        (undo)="undo.emit()"
+        (redo)="redo.emit()"
+      />
+    } @else if (imageBox(); as box) {
+      <!-- What the image shows stays on the artboard, which the editor sees to. -->
+      <app-rect-selector
+        [label]="shape.name"
+        [ratio]="ratio()"
+        [snap]="snap()"
+        [snapLines]="otherLines()"
+        [rect]="box"
+        (rectChange)="fitImage(shape.id, $event)"
+        (edited)="recordImage(shape.id, $event)"
         (undo)="undo.emit()"
         (redo)="redo.emit()"
       />

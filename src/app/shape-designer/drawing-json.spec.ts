@@ -140,6 +140,34 @@ describe('drawing JSON', () => {
       expect(JSON.parse(drawingToJson(drawing)).shapes[0].image).toBeUndefined();
     });
 
+    it('reads back an image that reaches past the artboard', () => {
+      const past: Drawing = {
+        ...withImage,
+        shapes: [{ ...photo, rect: { x: -40, y: 30, width: 150, height: 120 } }],
+      };
+      expect(drawingFromJson(drawingToJson(past))).toEqual(past);
+
+      const file = JSON.parse(drawingToJson(past));
+      file.shapes[0].rect.width = 0;
+      expect(() => drawingFromJson(JSON.stringify(file))).toThrowError(
+        "The drawing's shapes[0].rect is missing or invalid.",
+      );
+      file.shapes[0].rect = { ...file.shapes[0].rect, width: 10, x: '5' };
+      expect(() => drawingFromJson(JSON.stringify(file))).toThrowError(
+        "The drawing's shapes[0].rect.x is missing or invalid.",
+      );
+      // Other shapes stay on the artboard.
+      file.shapes[0] = {
+        ...file.shapes[0],
+        kind: 'rect',
+        image: undefined,
+        rect: past.shapes[0].rect,
+      };
+      expect(() => drawingFromJson(JSON.stringify(file))).toThrowError(
+        "The drawing's shapes[0].rect.x is missing or invalid.",
+      );
+    });
+
     it('only takes a picture that needs nothing fetched', () => {
       for (const src of [
         'https://example.com/beach.jpg',

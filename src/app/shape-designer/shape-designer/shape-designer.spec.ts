@@ -9,6 +9,7 @@ import {
   EMPTY_DRAWING,
   EMPTY_HISTORY,
   Shape,
+  updateMask,
 } from '../drawing';
 import { ImageReader } from '../image-reader';
 import { ShapeDesigner } from './shape-designer';
@@ -486,6 +487,17 @@ describe('ShapeDesigner', () => {
         await toggle('[aria-label="Mask aspect ratio"]', '1:1');
         const { width, height } = image().image!.mask!.rect;
         expect(width * 400).toBeCloseTo(height * 300);
+      });
+
+      it('reads out what shows of it', async () => {
+        designer.setMask('rect');
+        host.drawing.update((d) =>
+          updateMask(d, image().id, { rect: { x: 50, y: 0, width: 50, height: 100 } }),
+        );
+        await fixture.whenStable();
+
+        // The right half of the 400 × 300 px image at 200, 150.
+        expect(query('.readout').textContent).toContain('beach: x 400, y 150 · 200 × 300 px');
       });
 
       it('stops editing a mask that an undo takes away', async () => {

@@ -35,18 +35,19 @@ import {
   DEFAULT_TEMPLATE,
   Drawing,
   findShape,
-  imageSize,
+  fitImageToBox,
   layerRatio,
-  maskRatio,
+  maskFrame,
   moveShapes,
   percentRatio,
   selectionBounds,
   setImageMask,
   Shape,
+  shapeArea,
   shapeLines,
   shapesTouching,
   ShapeTemplate,
-  updateMask,
+  updateMaskInFrame,
   updateShape,
 } from '../drawing';
 import { ShapeGraphics } from '../shape-graphics/shape-graphics';
@@ -95,10 +96,11 @@ function isAdditive(event: MouseEvent): boolean {
  * With `snap`, moved shapes line up their edges and centres with the artboard's and the other
  * shapes', and so do the corners of a shape being drawn; Alt skips snapping.
  *
- * A selected image is resized at its own aspect ratio, with what its mask hides shown faintly.
- * Double-clicking it, or setting `editingMask`, edits its mask instead, with the same editors laid
- * over the image; pressing anywhere else ends that. With `acceptImages`, image files dropped on
- * the artboard are passed on in `imageDrop`.
+ * An image is moved and resized by the box around what it shows, which stays on the artboard;
+ * the rest of the image may reach past the edges, and a selected image shows what its mask hides
+ * faintly. Double-clicking it, or setting `editingMask`, edits its mask instead, with the same
+ * editors laid over the part of the image on the artboard; pressing anywhere else ends that.
+ * With `acceptImages`, image files dropped on the artboard are passed on in `imageDrop`.
  *
  * Like the editors, it changes `drawing` as the user works and emits `edited` with the drawing
  * as it was before each finished edit, so the edit can be undone.
@@ -166,14 +168,16 @@ export class ShapeCanvas {
     return shape ? layerRatio(shape, this.size()) : null;
   });
 
-  /** The selected image's mask while it is being edited, its ratio, and the image's size. */
+  /** The selected image's mask while it is being edited, and where its editor lies. */
   protected readonly maskEditor = computed(() => {
     const shape = this.single();
-    const mask = shape?.image?.mask;
-    if (!this.editingMask() || !shape?.image || !mask) {
-      return null;
-    }
-    return { mask, ratio: maskRatio(shape), size: imageSize(shape.image) };
+    return shape && this.editingMask() ? maskFrame(shape) : null;
+  });
+
+  /** The box around what the selected image shows, which moving and resizing it changes. */
+  protected readonly imageBox = computed(() => {
+    const shape = this.single();
+    return shape?.kind === 'image' ? shapeArea(shape, this.size()) : null;
   });
 
   /** The selected image, which shows what its mask hides too. */
@@ -197,6 +201,11 @@ export class ShapeCanvas {
 
   private readonly stage = viewChild.required<ElementRef<HTMLElement>>('stage');
   private drag: Drag | null = null;
+  /**
+   * An edit an editor is making to an image or its mask, which it reports in its own terms: the
+   * drawing before it and the drawing last set, so it can be undone exactly.
+   */
+  private liveEdit: { before: Drawing; after: Drawing } | null = null;
 
   protected onPointerDown(event: PointerEvent): void {
     if (event.button !== 0) {
@@ -367,20 +376,30 @@ export class ShapeCanvas {
     }
   }
 
-  protected setMaskRect(id: string, rect: Rect): void {
-    this.drawing.update((d) => updateMask(d, id, { rect }));
+  /** The mask editors work in percent of the part of the image on the artboard. */
+  protected setMaskRect(id: string, part: Rect, rect: Rect): void {
+    this.editLive((d) => updateMaskInFrame(d, id, part, { rect }));
   }
 
-  protected setMaskPath(id: string, path: FreePath): void {
-    this.drawing.update((d) => updateMask(d, id, { path }));
+  protected setMaskPath(id: string, part: Rect, path: FreePath): void {
+    this.editLive((d) => updateMaskInFrame(d, id, part, { path }));
   }
 
-  protected recordMaskRect(id: string, before: Rect): void {
-    this.edited.emit(updateMask(this.drawing(), id, { rect: before }));
+  protected recordMaskRect(id: string, part: Rect, before: Rect): void {
+    this.finishLiveEdit(() => updateMaskInFrame(this.drawing(), id, part, { rect: before }));
   }
 
-  protected recordMaskPath(id: string, before: FreePath): void {
-    this.edited.emit(updateMask(this.drawing(), id, { path: before }));
+  protected recordMaskPath(id: string, part: Rect, before: FreePath): void {
+    this.finishLiveEdit(() => updateMaskInFrame(this.drawing(), id, part, { path: before }));
+  }
+
+  /** Moves and scales an image so what it shows fills the box its editor was dragged to. */
+  protected fitImage(id: string, box: Rect): void {
+    this.editLive((d) => this.withImageBox(d, id, box));
+  }
+
+  protected recordImage(id: string, before: Rect): void {
+    this.finishLiveEdit(() => this.withImageBox(this.drawing(), id, before));
   }
 
   protected setPath(id: string, path: FreePath): void {
@@ -426,6 +445,32 @@ export class ShapeCanvas {
       before,
       bounds: selectionBounds(before, ids),
     });
+  }
+
+  private withImageBox(drawing: Drawing, id: string, box: Rect): Drawing {
+    const shape = findShape(drawing, id);
+    return shape
+      ? updateShape(drawing, id, { rect: fitImageToBox(shape, box, artboardSize(drawing)).rect })
+      : drawing;
+  }
+
+  /** Applies a change an editor reports, as part of the edit it is making. */
+  private editLive(change: (drawing: Drawing) => Drawing): void {
+    const current = this.drawing();
+    const before = this.liveEdit?.after === current ? this.liveEdit.before : current;
+    const after = change(current);
+    this.liveEdit = { before, after };
+    this.drawing.set(after);
+  }
+
+  /**
+   * An editor finished its edit: emits the drawing before it, or `fallback`, worked out from
+   * what the editor reports, if the drawing has changed some other way since.
+   */
+  private finishLiveEdit(fallback: () => Drawing): void {
+    const live = this.liveEdit;
+    this.liveEdit = null;
+    this.edited.emit(live && live.after === this.drawing() ? live.before : fallback());
   }
 
   private create(kind: ShapeKind, outline: { rect?: Rect; path?: FreePath }): Shape {

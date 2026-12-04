@@ -12,9 +12,13 @@ import {
   duplicateShape,
   duplicateShapes,
   EMPTY_DRAWING,
+  findShape,
+  fitImageToBox,
   ImageMask,
+  imageOnArtboard,
   imageOutline,
   layerRatio,
+  maskFrame,
   minArtboardSize,
   moveShapes,
   moveShapeTo,
@@ -30,6 +34,7 @@ import {
   shapeLines,
   shapesTouching,
   updateMask,
+  updateMaskInFrame,
   updateShapes,
 } from './drawing';
 
@@ -635,6 +640,95 @@ describe('image layers', () => {
     expect(imageOutline(image(null), SIZE).rect).toEqual(masked.rect);
   });
 
+  describe('reaching past the artboard', () => {
+    /** The image's left half is off the artboard; its mask is in its right half. */
+    const past = {
+      ...image({ kind: 'circle', rect: { x: 50, y: 0, width: 50, height: 50 }, path: EMPTY_PATH }),
+      rect: { x: -20, y: 10, width: 40, height: 60 },
+    };
+
+    it('edits its mask only on the part on the artboard', () => {
+      expect(imageOnArtboard(past)).toEqual({ x: 50, y: 0, width: 50, height: 100 });
+      expect(imageOnArtboard(image(null))).toEqual({ x: 0, y: 0, width: 100, height: 100 });
+      const editor = maskFrame(past)!;
+      expect(editor.frame).toEqual({ x: 0, y: 10, width: 20, height: 60 });
+      expect(editor.size).toEqual({ width: 200, height: 450 });
+      expect(editor.mask.rect).toEqual({ x: 0, y: 0, width: 100, height: 50 });
+      expect(maskFrame(image(null))).toBeNull();
+
+      const changed = updateMaskInFrame(drawing(past), 'i', editor.part, {
+        rect: { x: 0, y: 0, width: 50, height: 50 },
+      });
+      expect(changed.shapes[0].image!.mask!.rect).toEqual({ x: 50, y: 0, width: 25, height: 50 });
+    });
+
+    it('edits a free-form mask in the same part, keeping its corner radii', () => {
+      const node = {
+        x: 75,
+        y: 50,
+        smooth: false,
+        mirrored: false,
+        radius: 12,
+        handleIn: { x: -5, y: 0 },
+        handleOut: { x: 5, y: 0 },
+      };
+      const free = {
+        ...past,
+        image: {
+          ...past.image!,
+          mask: {
+            kind: 'free' as const,
+            rect: past.image!.mask!.rect,
+            path: { closed: true, nodes: [node] },
+          },
+        },
+      };
+      const editor = maskFrame(free)!;
+      expect(editor.mask.path.nodes[0]).toEqual({
+        ...node,
+        x: 50,
+        handleIn: { x: -10, y: 0 },
+        handleOut: { x: 10, y: 0 },
+      });
+      const back = updateMaskInFrame(drawing(free), 'i', editor.part, { path: editor.mask.path });
+      expect(back.shapes[0].image!.mask!.path.nodes[0]).toEqual(node);
+    });
+
+    it('starts a new mask on the part on the artboard', () => {
+      const plain = { ...image(null), rect: past.rect };
+      expect(setImageMask(plain, 'rect').image!.mask!.rect).toEqual({
+        x: 50,
+        y: 0,
+        width: 50,
+        height: 100,
+      });
+    });
+
+    it('moves onto the artboard to show all of it without a mask', () => {
+      expect(setImageMask(past, null).rect).toEqual({ x: 0, y: 10, width: 40, height: 60 });
+      const huge = { ...past, rect: { x: -50, y: -50, width: 200, height: 200 } };
+      expect(setImageMask(huge, null).rect).toEqual({ x: 0, y: 0, width: 100, height: 100 });
+    });
+
+    it('keeps a turned mask on the artboard', () => {
+      // A 150 × 200 px portrait mask at the left edge of the part on the artboard.
+      const portrait: Shape = {
+        ...image({
+          kind: 'rect',
+          rect: { x: 50, y: 0, width: 37.5, height: (200 / 450) * 100 },
+          path: EMPTY_PATH,
+        }),
+        rect: past.rect,
+        ratio: ratio('4:3'),
+        orientation: 'portrait',
+      };
+      const turned = setShapeOrientation(portrait, 'landscape', SIZE).image!.mask!.rect;
+      expect(turned.x).toBeCloseTo(50);
+      expect(turned.width).toBeCloseTo(50);
+      expect(turned.height).toBeCloseTo((150 / 450) * 100);
+    });
+  });
+
   describe('masked by a circle', () => {
     const masked = image({
       kind: 'circle',
@@ -650,11 +744,39 @@ describe('image layers', () => {
       expect(contentBounds(drawing(masked))).toEqual({ x: 320, y: 60, width: 160, height: 180 });
     });
 
-    it('moves with its mask but keeps the whole image inside', () => {
-      const moved = moveShapes(drawing(masked), ['i'], 50, 0).shapes[0];
-      expect(moved.rect.x).toBe(60);
-      expect(moved.image).toBe(masked.image);
-      expect(minArtboardSize(drawing(masked))).toEqual({ width: 480, height: 420 });
+    it('moves with its mask, which stays on the artboard while the rest goes past the edges', () => {
+      // What shows spans 40–60% across and 10–40% down.
+      const left = moveShapes(drawing(masked), ['i'], -50, 0).shapes[0];
+      expect(left.rect).toEqual({ x: -20, y: 10, width: 40, height: 60 });
+      expect(left.image).toBe(masked.image);
+      expect(moveShapes(drawing(masked), ['i'], 0, 100).shapes[0].rect.y).toBe(70);
+      // A copy is placed off its original only as far as what it shows can go.
+      const atEdge = { ...masked, rect: { ...masked.rect, x: 60 } };
+      const copy = duplicateShape(drawing(atEdge), 'i');
+      expect(findShape(copy.drawing, copy.id!)!.rect.x).toBe(60);
+    });
+
+    it('needs an artboard only as big as what it shows', () => {
+      expect(minArtboardSize(drawing(masked))).toEqual({ width: 480, height: 240 });
+      const past = { ...masked, rect: { x: -20, y: 10, width: 40, height: 60 } };
+      const wider = resizeArtboard(drawing(past), 1600, 600).shapes[0];
+      // Its size and place in pixels stay, past the edge too.
+      expect(wider.rect).toEqual({ x: -10, y: 10, width: 20, height: 60 });
+    });
+
+    it('is moved and resized by the box around what it shows', () => {
+      const moved = fitImageToBox(masked, { x: 80, y: 70, width: 20, height: 30 }, SIZE);
+      expect(moved.rect).toEqual({ x: 60, y: 70, width: 40, height: 60 });
+      const smaller = fitImageToBox(masked, { x: 40, y: 10, width: 10, height: 15 }, SIZE);
+      expect(smaller.rect).toEqual({ x: 30, y: 10, width: 20, height: 30 });
+      expect(selectionBounds(drawing(smaller), ['i'])).toEqual({
+        x: 40,
+        y: 10,
+        width: 10,
+        height: 15,
+      });
+      // The box keeps the ratio of what shows: 160 × 180 px.
+      expect(layerRatio(masked, SIZE)).toBeCloseTo(20 / 30);
     });
 
     it('changes only its mask', () => {

@@ -32,6 +32,8 @@ const COLOR = /^#[0-9a-f]{6}$/i;
 const IMAGE_DATA_URL = /^data:image\/(?:png|jpeg|gif|webp);base64,[A-Za-z0-9+/]+={0,2}$/;
 /** The largest image side, in pixels. */
 const MAX_IMAGE_SIZE = 20000;
+/** How far an image's position and size, in percent of the artboard, may go: far past anything the editor makes. */
+const MAX_IMAGE_REACH = 1_000_000;
 
 /**
  * A shape as stored in a file. Positions are in percent of the artboard; stroke widths and
@@ -151,7 +153,11 @@ function readShape(value: unknown, field: string): Shape {
     id: readText(value['id'], `${field}.id`),
     name: readText(value['name'], `${field}.name`),
     kind,
-    rect: readRect(value['rect'], `${field}.rect`, invalid),
+    // An image may reach past the artboard's edges.
+    rect:
+      kind === 'image'
+        ? readImageRect(value['rect'], `${field}.rect`)
+        : readRect(value['rect'], `${field}.rect`, invalid),
     path: readPath(value['path'], `${field}.path`, invalid),
     ratio,
     orientation: readOneOf(value['orientation'], ORIENTATIONS, `${field}.orientation`, invalid),
@@ -189,6 +195,24 @@ function readMask(value: unknown, field: string): ImageMask {
     rect: readRect(value['rect'], `${field}.rect`, invalid),
     path: readPath(value['path'], `${field}.path`, invalid),
   };
+}
+
+/** Where an image lies in percent of the artboard, which may be past its edges. */
+function readImageRect(value: unknown, field: string): Rect {
+  if (!isObject(value)) {
+    throw invalid(field);
+  }
+  const [x, y, width, height] = ['x', 'y', 'width', 'height'].map((key) => {
+    const n = value[key];
+    if (!isNumber(n) || Math.abs(n) > MAX_IMAGE_REACH) {
+      throw invalid(`${field}.${key}`);
+    }
+    return n;
+  });
+  if (width <= 0 || height <= 0) {
+    throw invalid(field);
+  }
+  return { x, y, width, height };
 }
 
 function readImageSize(value: unknown, field: string): number {
