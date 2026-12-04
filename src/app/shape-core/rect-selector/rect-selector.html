@@ -1,0 +1,34 @@
+<div
+  #stage
+  class="stage"
+  (pointerdown)="startDraw($event)"
+  (pointermove)="onPointerMove($event)"
+  (pointerup)="onPointerUp()"
+  (pointercancel)="onPointerUp()"
+>
+  @if (src(); as src) {
+    <img [src]="src" [alt]="alt()" draggable="false" />
+    <div class="shade" aria-hidden="true">
+      <div class="shade-hole" [class.round]="round()" [style]="box()"></div>
+    </div>
+  }
+  <div
+    #selection
+    class="selection"
+    [class.round]="round()"
+    tabindex="0"
+    role="group"
+    [attr.aria-label]="label() + '. ' + keyHelp"
+    [style]="box()"
+    (pointerdown)="startMove($event)"
+    (keydown)="onKeydown($event)"
+  >
+    @for (handle of handles(); track handle) {
+      <span
+        class="handle"
+        [attr.data-handle]="handle"
+        (pointerdown)="startResize($event, handle)"
+      ></span>
+    }
+  </div>
+</div>

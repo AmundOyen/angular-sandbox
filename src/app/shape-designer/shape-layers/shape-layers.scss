@@ -1,0 +1,124 @@
+:host {
+  display: block;
+}
+
+.layers-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  margin-bottom: 4px;
+}
+
+.layers-title {
+  font: var(--mat-sys-title-small);
+  margin: 0;
+}
+
+.layer-actions {
+  display: flex;
+  flex-wrap: wrap;
+  --mat-icon-button-state-layer-size: 36px;
+
+  button {
+    padding: 6px;
+  }
+}
+
+.layer-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  max-height: 320px;
+  overflow-y: auto;
+}
+
+.layer {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding-left: 4px;
+  border-radius: var(--mat-sys-corner-small);
+  background: var(--mat-sys-surface-container-low);
+
+  &.selected {
+    background: var(--mat-sys-secondary-container);
+    color: var(--mat-sys-on-secondary-container);
+  }
+}
+
+.drag-handle {
+  flex: none;
+  color: var(--mat-sys-on-surface-variant);
+  cursor: grab;
+}
+
+.layer-button {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 4px 8px 4px 0;
+  border: none;
+  background: none;
+  color: inherit;
+  font: var(--mat-sys-body-medium);
+  text-align: left;
+  cursor: pointer;
+
+  &:focus-visible {
+    outline: 2px solid var(--mat-sys-primary);
+    outline-offset: -2px;
+    border-radius: var(--mat-sys-corner-small);
+  }
+}
+
+.thumb {
+  flex: none;
+  width: 48px;
+  height: 36px;
+  border-radius: 4px;
+  outline: 1px solid var(--mat-sys-outline-variant);
+  background:
+    repeating-conic-gradient(var(--mat-sys-surface-container-high) 0 25%, transparent 0 50%) 0 0 /
+      8px 8px,
+    var(--mat-sys-surface-container-lowest);
+}
+
+.kind-icon {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  font-size: 18px;
+  color: var(--mat-sys-on-surface-variant);
+}
+
+.layer-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.empty {
+  margin: 8px 0;
+  color: var(--mat-sys-on-surface-variant);
+}
+
+// While dragging: the layer follows the pointer, and a gap shows where it will land.
+.cdk-drag-preview {
+  box-shadow: var(--mat-sys-level2);
+}
+
+.cdk-drag-placeholder {
+  opacity: 0.4;
+}
+
+.cdk-drag-animating,
+.layer-list.cdk-drop-list-dragging .layer:not(.cdk-drag-placeholder) {
+  transition: transform 200ms cubic-bezier(0, 0, 0.2, 1);
+}

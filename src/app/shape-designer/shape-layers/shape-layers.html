@@ -1,0 +1,103 @@
+<div class="layers-header">
+  <h3 class="layers-title">Layers</h3>
+  @let pos = position();
+  <div class="layer-actions" role="toolbar" aria-label="Selected shape">
+    <button
+      mat-icon-button
+      aria-label="Bring to front"
+      matTooltip="Bring to front (Ctrl+Shift+])"
+      [disabled]="!pos?.canRaise"
+      (click)="arrange.emit('front')"
+    >
+      <mat-icon>flip_to_front</mat-icon>
+    </button>
+    <button
+      mat-icon-button
+      aria-label="Bring forward"
+      matTooltip="Bring forward (Ctrl+])"
+      [disabled]="!pos?.canRaise"
+      (click)="arrange.emit('forward')"
+    >
+      <mat-icon>arrow_upward</mat-icon>
+    </button>
+    <button
+      mat-icon-button
+      aria-label="Send backward"
+      matTooltip="Send backward (Ctrl+[)"
+      [disabled]="!pos?.canLower"
+      (click)="arrange.emit('backward')"
+    >
+      <mat-icon>arrow_downward</mat-icon>
+    </button>
+    <button
+      mat-icon-button
+      aria-label="Send to back"
+      matTooltip="Send to back (Ctrl+Shift+[)"
+      [disabled]="!pos?.canLower"
+      (click)="arrange.emit('back')"
+    >
+      <mat-icon>flip_to_back</mat-icon>
+    </button>
+    <button
+      mat-icon-button
+      aria-label="Duplicate"
+      matTooltip="Duplicate (Ctrl+D)"
+      [disabled]="!pos"
+      (click)="duplicate.emit()"
+    >
+      <mat-icon>content_copy</mat-icon>
+    </button>
+    <button
+      mat-icon-button
+      aria-label="Delete shape"
+      matTooltip="Delete shape (Delete)"
+      [disabled]="!pos"
+      (click)="delete.emit()"
+    >
+      <mat-icon>delete</mat-icon>
+    </button>
+  </div>
+</div>
+
+@if (layers().length) {
+  <ol
+    class="layer-list"
+    aria-label="Layers, top first"
+    cdkDropList
+    cdkDropListLockAxis="y"
+    [cdkDropListData]="layers()"
+    (cdkDropListDropped)="drop($event)"
+  >
+    @for (shape of layers(); track shape.id) {
+      <li
+        class="layer"
+        cdkDrag
+        [class.selected]="shape.id === selected()"
+        [attr.data-layer]="shape.id"
+      >
+        <mat-icon class="drag-handle" cdkDragHandle aria-hidden="true">drag_indicator</mat-icon>
+        <button
+          type="button"
+          class="layer-button"
+          [attr.aria-pressed]="shape.id === selected()"
+          (click)="selected.set(shape.id)"
+        >
+          <svg class="thumb" aria-hidden="true" [attr.viewBox]="viewBox()">
+            @if (background(); as background) {
+              <rect
+                [attr.width]="size().width"
+                [attr.height]="size().height"
+                [attr.fill]="background"
+              />
+            }
+            <g shapeGraphics [shapes]="[shape]" [size]="size()"></g>
+          </svg>
+          <mat-icon class="kind-icon" aria-hidden="true">{{ kindIcon(shape.kind) }}</mat-icon>
+          <span class="layer-name">{{ shape.name }}</span>
+        </button>
+      </li>
+    }
+  </ol>
+} @else {
+  <p class="empty">No shapes yet. Pick a shape tool and draw on the artboard.</p>
+}

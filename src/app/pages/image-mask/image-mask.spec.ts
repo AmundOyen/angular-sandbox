@@ -234,12 +234,12 @@ describe('ImageMask', () => {
       await fixture.whenStable();
       const toolbarSlider = () =>
         element.querySelector(
-          '.node-tools app-radius-slider input[type="range"]',
+          '.node-tools app-slider-field input[type="range"]',
         ) as HTMLInputElement;
       const node = (i: number) =>
         element.querySelector(`app-path-selector .node[data-node="${i}"]`) as HTMLElement;
       const toolbarNumber = () =>
-        element.querySelector('.node-tools .radius-number') as HTMLInputElement;
+        element.querySelector('.node-tools .slider-number') as HTMLInputElement;
 
       // A sharp node has no radius to set.
       node(1).dispatchEvent(new FocusEvent('focus'));
@@ -328,7 +328,7 @@ describe('ImageMask', () => {
         await fixture.whenStable();
         // A quarter of the shorter neighbouring line: 320 px of the 800 × 400 image.
         expect(store.mask().path.nodes[1]).toMatchObject({ smooth: false, radius: 80 });
-        expect(tools()!.querySelector('app-radius-slider')).toBeTruthy();
+        expect(tools()!.querySelector('app-slider-field')).toBeTruthy();
         expect(tools()!.textContent).not.toContain('Mirror handles');
 
         toggle('Sharp').click();

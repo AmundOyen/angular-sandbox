@@ -39,6 +39,12 @@ const pages: Routes = [
     title: 'Navigator',
     data: { navIcon: 'drag_indicator' },
   },
+  {
+    path: 'shapes',
+    loadComponent: () => import('./pages/shapes/shapes').then((m) => m.Shapes),
+    title: 'Shapes',
+    data: { navIcon: 'shapes' },
+  },
 ];
 
 /** Every page requires sign-in; the sign-in page is only for signed-out users. */

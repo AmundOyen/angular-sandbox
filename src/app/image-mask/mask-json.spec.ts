@@ -1,5 +1,4 @@
-import { pathFromEllipse, pathFromRect } from './free-path';
-import { RATIO_PRESETS } from './mask';
+import { pathFromEllipse, pathFromRect, RATIO_PRESETS } from '../shape-core';
 import { maskFromJson, MaskJsonError, maskToJson } from './mask-json';
 import { DEFAULT_MASK, MaskValue } from './mask-value';
 

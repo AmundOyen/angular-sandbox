@@ -80,65 +80,13 @@
 
 @if (free()) {
   <!-- Always takes its space in Free form, so selecting a node doesn't move the image. -->
-  <div
-    class="node-tools"
-    role="toolbar"
-    [attr.aria-label]="selected() ? nodeName() : 'Selected node'"
-    [class.hidden]="!selected()"
-    [attr.aria-hidden]="selected() ? null : true"
-  >
-    @if (selected(); as sel) {
-      <span class="node-name" aria-hidden="true">{{ nodeName() }}</span>
-      <mat-button-toggle-group
-        aria-label="Node type"
-        [value]="sel.type"
-        (change)="setSelectedType($event.value)"
-      >
-        @for (type of nodeTypes; track type.id) {
-          <mat-button-toggle [value]="type.id" [aria-label]="type.label" [matTooltip]="type.label">
-            <mat-icon>{{ type.icon }}</mat-icon>
-            <span class="type-label">{{ type.label }}</span>
-          </mat-button-toggle>
-        }
-      </mat-button-toggle-group>
-      @if (sel.type === 'smooth') {
-        <mat-slide-toggle
-          [checked]="sel.node.mirrored"
-          (change)="setSelectedMirrored($event.checked)"
-        >
-          Mirror handles
-        </mat-slide-toggle>
-      }
-      @if (sel.type === 'rounded') {
-        <app-radius-slider
-          class="inline"
-          [value]="sel.node.radius ?? 0"
-          [max]="maxRadius()"
-          (changing)="previewRadius(sel.index, $event)"
-          (changed)="commitRadius()"
-        />
-      }
-      @if (sel.canClose) {
-        <button mat-stroked-button (click)="closeShape()">
-          <mat-icon>check</mat-icon>
-          Close shape
-        </button>
-      }
-      <!-- A disabled button shows no tooltip, so the wrapper explains why. -->
-      <span
-        [matTooltip]="sel.canDelete ? 'Delete node (Delete)' : 'A shape needs at least 3 nodes'"
-      >
-        <button
-          mat-icon-button
-          aria-label="Delete node"
-          [disabled]="!sel.canDelete"
-          (click)="deleteSelected()"
-        >
-          <mat-icon>delete</mat-icon>
-        </button>
-      </span>
-    }
-  </div>
+  <app-node-toolbar
+    [path]="mask().path"
+    (pathChange)="setPath($event)"
+    (edited)="recordPathEdit($event)"
+    [(selected)]="selectedNode"
+    [size]="imageSize()"
+  />
 
   <app-path-selector
     [src]="src()"

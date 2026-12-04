@@ -16,6 +16,7 @@ Every page requires signing in with a Google account.
 | `/kanban`         | A kanban board that starts with **To do**, **In progress** and **Done**. Add, rename (click the name), clear (remove all tasks) and delete columns, and drag them by their handle to reorder. Add tasks with a title and description, click one to edit it or move it to another column, and drag tasks within and between columns. Deletes and clears can be undone from the snackbar. The board is saved to your account in Firestore and syncs live across tabs and devices, with `localStorage` as a cache. It can also be exported to a JSON file. Importing a file, like syncing, merges it into the board: columns and tasks are matched by id, the one with the newer `updatedAt` wins (including its position), and deletions are recorded so they carry over. Deletions are forgotten after 90 days, so the list doesn't grow forever; a device that was offline for longer can bring back items deleted elsewhere in the meantime. |
 | `/material-icons` | All Material Symbols as a searchable grid, filterable by category. Shows the picker both standalone and as an overlay below a form field, each with a single/multiple switch.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | `/navigator`      | A drag-and-drop navigation rail (migrated from [dnd-nav](https://github.com/AmundOyen/dnd-nav)). Reorder items, drop one item on another to group them, drag between groups, rename groups with double-click or F2, and toggle between rail and drawer. The tree is saved in `localStorage`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| `/shapes`         | Draw rectangles, circles and free-form shapes on an artboard of any size (800 × 600 px to start), edited like the image mask: aspect-ratio presets, orientation, free-form nodes that are sharp, smooth or rounded, and snapping. Each shape has a fill, a stroke colour and a stroke width. The layers panel lists the shapes top first: drag a layer to restack it, or bring a shape forward or send it backward with the buttons or Ctrl+] and Ctrl+[ (with Shift, to the front or back). Every change can be undone. Preview the whole artboard or just the shapes, copy the SVG, download it as SVG or PNG, and export or import the drawing as JSON. The drawing is saved in `localStorage`.                                                                                                                                                                                                                                            |
 
 Feature pages are lazy-loaded from `src/app/pages/`.
 
@@ -87,6 +88,51 @@ Keyboard support:
 - **Grid and search field:** the arrow keys move, Home/End jump to the first or last icon, and Enter selects.
 - **Input:** typing or ArrowDown opens the overlay. Escape closes it, and Backspace in an empty field removes the last chip.
 - **Single mode:** picking an icon closes the overlay. With `multiple`, it stays open.
+
+### Shape designer
+
+`src/app/shape-designer/` (exported from its `index.ts`) has an editor and a viewer for drawings made of shapes, and functions to export them.
+
+```html
+<!-- Tools, artboard, layers and properties -->
+<shape-designer [(drawing)]="drawing" [(history)]="history" [(selected)]="selected" />
+
+<!-- Read-only; scales to its width -->
+<shape-viewer [drawing]="drawing()" fit="content" label="Logo">
+  <p>Shown while there are no shapes to fit to.</p>
+</shape-viewer>
+```
+
+| API                | Type                           | Description                                                                                                                                             |
+| ------------------ | ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `drawing`          | `model<Drawing>`               | The artboard (`width` and `height` in pixels, `background` colour or `null`) and its `shapes`, bottom first. Every edit emits a new, immutable drawing. |
+| `history`          | `model<DrawingHistory>`        | The undo and redo stacks, up to 100 steps. Bind it to keep the history when the designer is recreated.                                                  |
+| `selected`         | `model<string \| null>`        | The id of the selected shape.                                                                                                                           |
+| `snap`             | `model<boolean>`               | Whether free-form nodes snap to the artboard and to each other. Default `true`.                                                                         |
+| `drawing` (viewer) | `input<Drawing>`               | The drawing to show.                                                                                                                                    |
+| `fit` (viewer)     | `input<'canvas' \| 'content'>` | The whole artboard, or only the part the shapes cover. Default `'canvas'`.                                                                              |
+| `label` (viewer)   | `input<string>`                | The accessible name. Default: "Drawing with N shapes".                                                                                                  |
+
+For a page's own buttons, the designer has `setDrawing(drawing)` (replaces the drawing as one step that can be undone, e.g. after an import), `undo()`, `redo()`, `select(id)`, `arrange('front' | 'forward' | 'backward' | 'back')`, `duplicate()`, `deleteSelected()` and `resize(width, height)`.
+
+Shape positions are in percent of the artboard, as a mask's are in percent of its image; stroke widths and corner radii are in pixels. Resizing the artboard keeps every shape's position and size in pixels, and it can't be made smaller than the shapes reach. Turning a rectangle or circle into a free-form shape gives it the same outline, to edit node by node; turning a free-form shape into a rectangle or circle fills the box around it.
+
+`drawingToSvg(drawing, fit)` writes a standalone SVG document. `drawingToJson` and `drawingFromJson` save and read a drawing (`"format": "shape-drawing"`, version 1); `drawingFromJson` checks every field and throws a `DrawingJsonError` that says which one is wrong.
+
+Keyboard shortcuts, while the focus is in the designer but not in a text field (Cmd works as Ctrl on a Mac):
+
+| Keys                           | Action                                                                  |
+| ------------------------------ | ----------------------------------------------------------------------- |
+| V, R, O, P                     | The Select, Rectangle, Circle and Free form tools                       |
+| Ctrl+] / Ctrl+[                | Bring forward / send backward                                           |
+| Ctrl+Shift+] / Ctrl+Shift+[    | Bring to front / send to back                                           |
+| Ctrl+D                         | Duplicate                                                               |
+| Delete or Backspace            | Delete the selected shape (or, in a free-form shape, the selected node) |
+| Arrow keys                     | Move the selected shape or node                                         |
+| Ctrl+Z; Ctrl+Shift+Z or Ctrl+Y | Undo; redo                                                              |
+| Escape                         | Go back to the Select tool, with nothing selected                       |
+
+The editing comes from `src/app/shape-core/`, which the image mask uses too: the rectangle and free-form editors (`RectSelector` and `PathSelector`; without a `src` they lie over other content instead of an image), the node toolbar, the slider field, and the geometry of rectangles, ratios and free-form paths.
 
 ## Tech stack
 

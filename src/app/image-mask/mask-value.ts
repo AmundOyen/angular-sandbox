@@ -1,27 +1,27 @@
 import {
   cssShape,
+  DEFAULT_RECT,
   EMPTY_PATH,
+  fitToRatio,
   FreePath,
-  freeMaskCss,
+  Orientation,
+  orientRatio,
   pathBounds,
   pathFromRect,
+  RATIO_PRESETS,
+  RatioPreset,
   Size,
-} from './free-path';
+  toPercentRatio,
+} from '../shape-core';
 import {
   clipPath,
   cropStyles,
   CropStyles,
-  DEFAULT_RECT,
-  fitToRatio,
+  freeMaskCss,
   maskCss,
   MaskMode,
   MaskRect,
   MaskShape,
-  Orientation,
-  orientRatio,
-  RATIO_PRESETS,
-  RatioPreset,
-  toPercentRatio,
 } from './mask';
 
 /**

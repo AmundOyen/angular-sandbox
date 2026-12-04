@@ -1,0 +1,51 @@
+<div
+  #stage
+  class="stage"
+  tabindex="-1"
+  role="group"
+  aria-label="Artboard. Arrow keys move the selected shape."
+  [class.drawing-tool]="tool() !== 'select'"
+  [class.transparent]="!drawing().background"
+  [style.--artboard-aspect]="size().width + ' / ' + size().height"
+  (pointerdown)="onPointerDown($event)"
+  (pointermove)="onPointerMove($event)"
+  (pointerup)="onPointerUp()"
+  (pointercancel)="onPointerUp()"
+  (keydown)="onKeydown($event)"
+>
+  <svg class="artwork" aria-hidden="true" [attr.viewBox]="viewBox()">
+    @if (drawing().background; as background) {
+      <rect [attr.width]="size().width" [attr.height]="size().height" [attr.fill]="background" />
+    }
+    <g shapeGraphics [shapes]="drawing().shapes" [size]="size()" [interactive]="true"></g>
+  </svg>
+
+  @if (selectedShape(); as shape) {
+    @if (shape.kind === 'free') {
+      <app-path-selector
+        [label]="shape.name"
+        [imageSize]="size()"
+        [snap]="snap()"
+        [canUndo]="canUndo()"
+        [canRedo]="canRedo()"
+        [path]="shape.path"
+        (pathChange)="setPath(shape.id, $event)"
+        [(selected)]="selectedNode"
+        (edited)="recordPath(shape.id, $event)"
+        (undo)="undo.emit()"
+        (redo)="redo.emit()"
+      />
+    } @else {
+      <app-rect-selector
+        [label]="shape.name"
+        [ratio]="ratio()"
+        [round]="shape.kind === 'circle'"
+        [rect]="shape.rect"
+        (rectChange)="setRect(shape.id, $event)"
+        (edited)="recordRect(shape.id, $event)"
+        (undo)="undo.emit()"
+        (redo)="redo.emit()"
+      />
+    }
+  }
+</div>
