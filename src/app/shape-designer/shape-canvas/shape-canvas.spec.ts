@@ -467,6 +467,61 @@ describe('ShapeCanvas', () => {
       expect(host.edits).toEqual([MASKED]);
     });
 
+    it('moves it by what it shows, which stays on the artboard while the rest goes past', async () => {
+      host.selected.set(['i']);
+      await fixture.whenStable();
+      const editor = element.querySelector('app-rect-selector .stage') as HTMLElement;
+      editor.getBoundingClientRect = () =>
+        ({ left: 0, top: 0, width: 800, height: 600 }) as DOMRect;
+
+      // What shows is the image's top-left quarter, 160 × 120 px at 80, 60.
+      const box = element.querySelector('app-rect-selector .selection') as HTMLElement;
+      expect([box.style.width, box.style.height]).toEqual(['20%', '20%']);
+      pointer(box, 'pointerdown', 20, 20);
+      pointer(editor, 'pointermove', 95, 95);
+      pointer(editor, 'pointermove', 100, 100);
+      pointer(editor, 'pointerup', 100, 100);
+
+      expect(shapes()[0].rect).toEqual({ x: 80, y: 80, width: 40, height: 40 });
+      expect(shapes()[0].image).toBe(MASKED.shapes[0].image);
+      // One edit, undone back to exactly where it was.
+      expect(host.edits).toEqual([MASKED]);
+    });
+
+    it('edits the mask only on the part of the image on the artboard', async () => {
+      const small = { ...mask, rect: { x: 0, y: 0, width: 25, height: 25 } };
+      const past: Drawing = {
+        ...PHOTO,
+        shapes: [
+          {
+            ...PHOTO.shapes[0],
+            rect: { x: 80, y: 80, width: 40, height: 40 },
+            image: { ...PHOTO.shapes[0].image!, mask: small },
+          },
+        ],
+      };
+      host.drawing.set(past);
+      host.selected.set(['i']);
+      host.editingMask.set(true);
+      await fixture.whenStable();
+
+      // The image's top-left quarter is on the artboard: 160 × 120 px at 640, 480.
+      const frame = element.querySelector('.mask-frame') as HTMLElement;
+      expect([frame.style.left, frame.style.top, frame.style.width]).toEqual(['80%', '80%', '20%']);
+      const editor = frame.querySelector('app-rect-selector .stage') as HTMLElement;
+      editor.getBoundingClientRect = () =>
+        ({ left: 640, top: 480, width: 160, height: 120 }) as DOMRect;
+      const at = (target: Element, type: string, x: number, y: number) =>
+        target.dispatchEvent(new MouseEvent(type, { bubbles: true, clientX: x, clientY: y }));
+      at(editor.querySelector('.selection')!, 'pointerdown', 680, 510);
+      at(editor, 'pointermove', 1000, 510);
+      at(editor, 'pointerup', 1000, 510);
+
+      // Its right edge stops at the artboard's, halfway across the image.
+      expect(shapes()[0].image!.mask!.rect).toEqual({ x: 25, y: 0, width: 25, height: 25 });
+      expect(host.edits).toEqual([past]);
+    });
+
     it('stops editing the mask when the artboard is pressed anywhere else', async () => {
       host.selected.set(['i']);
       host.editingMask.set(true);

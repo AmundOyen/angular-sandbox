@@ -315,6 +315,7 @@ export function duplicateShape(drawing: Drawing, id: string): { drawing: Drawing
     { ...original, id: createShapeId(), name: `${original.name} copy` },
     (DUPLICATE_OFFSET / drawing.width) * 100,
     (DUPLICATE_OFFSET / drawing.height) * 100,
+    artboardSize(drawing),
   );
   const shapes = [...drawing.shapes];
   shapes.splice(index + 1, 0, copy);
@@ -395,19 +396,41 @@ export function arrangeShapes(drawing: Drawing, ids: readonly string[], arrange:
   return shapes.every((shape, i) => shape === drawing.shapes[i]) ? drawing : { ...drawing, shapes };
 }
 
-/** Moves a shape by a delta in percent, as far as it can go inside the artboard. */
-export function moveShapeBy(shape: Shape, dx: number, dy: number): Shape {
-  return shape.kind === 'free'
-    ? { ...shape, path: translatePath(shape.path, dx, dy) }
-    : { ...shape, rect: moveRect(shape.rect, dx, dy) };
+/**
+ * How far something spanning `min` to `max` on one axis can move by `delta` and stay on the
+ * artboard. Something already past an edge isn't pushed back, but can't go further out.
+ */
+function limitDelta(delta: number, min: number, max: number): number {
+  return clamp(delta, Math.min(0, -min), Math.max(0, 100 - max));
 }
 
-/** The x and y a shape is moved by: its rectangle, or its nodes, which must stay inside. */
-function movedExtent(shape: Shape): { xs: number[]; ys: number[] } {
+/**
+ * Moves a shape by a delta in percent, as far as it can go inside the artboard. An image only
+ * keeps what it shows inside: the rest of it can reach past the edges.
+ */
+export function moveShapeBy(shape: Shape, dx: number, dy: number, size: Size): Shape {
+  if (shape.kind === 'free') {
+    return { ...shape, path: translatePath(shape.path, dx, dy) };
+  }
+  if (shape.kind !== 'image') {
+    return { ...shape, rect: moveRect(shape.rect, dx, dy) };
+  }
+  const area = shapeArea(shape, size) ?? shape.rect;
+  const x = limitDelta(dx, area.x, area.x + area.width);
+  const y = limitDelta(dy, area.y, area.y + area.height);
+  return { ...shape, rect: { ...shape.rect, x: shape.rect.x + x, y: shape.rect.y + y } };
+}
+
+/**
+ * The x and y that must stay inside while a shape moves: its rectangle, its nodes, or the box
+ * around what an image shows.
+ */
+function movedExtent(shape: Shape, size: Size): { xs: number[]; ys: number[] } {
   if (shape.kind === 'free') {
     return { xs: shape.path.nodes.map((n) => n.x), ys: shape.path.nodes.map((n) => n.y) };
   }
-  const { x, y, width, height } = shape.rect;
+  const { x, y, width, height } =
+    shape.kind === 'image' ? (shapeArea(shape, size) ?? shape.rect) : shape.rect;
   return { xs: [x, x + width], ys: [y, y + height] };
 }
 
@@ -422,21 +445,26 @@ export function moveShapes(
   dx: number,
   dy: number,
 ): Drawing {
+  const size = artboardSize(drawing);
   const set = new Set(ids);
-  const extents = drawing.shapes.filter((shape) => set.has(shape.id)).map(movedExtent);
+  const extents = drawing.shapes
+    .filter((shape) => set.has(shape.id))
+    .map((shape) => movedExtent(shape, size));
   const xs = extents.flatMap((e) => e.xs);
   const ys = extents.flatMap((e) => e.ys);
   if (xs.length === 0) {
     return drawing;
   }
-  const x = clamp(dx, -Math.min(...xs), 100 - Math.max(...xs));
-  const y = clamp(dy, -Math.min(...ys), 100 - Math.max(...ys));
+  const x = limitDelta(dx, Math.min(...xs), Math.max(...xs));
+  const y = limitDelta(dy, Math.min(...ys), Math.max(...ys));
   if (x === 0 && y === 0) {
     return drawing;
   }
   return {
     ...drawing,
-    shapes: drawing.shapes.map((shape) => (set.has(shape.id) ? moveShapeBy(shape, x, y) : shape)),
+    shapes: drawing.shapes.map((shape) =>
+      set.has(shape.id) ? moveShapeBy(shape, x, y, size) : shape,
+    ),
   };
 }
 
@@ -447,11 +475,13 @@ export function imageSize(image: ShapeImage): Size {
 
 /**
  * The ratio a layer's rectangle keeps while resized, as percent width / percent height for an
- * artboard of this size: an image's own, so it never stretches, or a shape's ratio.
+ * artboard of this size: that of the box around what an image shows, so it never stretches, or
+ * a shape's ratio.
  */
 export function layerRatio(shape: Shape, size: Size): number | null {
-  if (shape.image) {
-    return toPercentRatio(shape.image.width / shape.image.height, size.width / size.height);
+  if (shape.kind === 'image') {
+    const box = shapeArea(shape, size);
+    return box ? box.width / box.height : null;
   }
   return shape.kind === 'free' ? null : percentRatio(shape, size);
 }
@@ -478,9 +508,152 @@ function withMask(shape: Shape, mask: ImageMask | null): Shape {
 }
 
 /**
+ * The part of an image layer that lies on the artboard, in percent of the image: all of it,
+ * unless the image reaches past an edge. Its mask stays inside this part.
+ */
+export function imageOnArtboard(shape: Shape): Rect {
+  const { x, y, width, height } = shape.rect;
+  const left = clamp((-x / width) * 100, 0, 100);
+  const top = clamp((-y / height) * 100, 0, 100);
+  const right = clamp(((100 - x) / width) * 100, 0, 100);
+  const bottom = clamp(((100 - y) / height) * 100, 0, 100);
+  return { x: left, y: top, width: right - left, height: bottom - top };
+}
+
+function isWhole(rect: Rect): boolean {
+  return rect.x === 0 && rect.y === 0 && rect.width === 100 && rect.height === 100;
+}
+
+/** A rectangle in percent of a frame, in percent of the area the frame lies in instead. */
+function rectFromFrame(rect: Rect, frame: Rect): Rect {
+  if (isWhole(frame)) {
+    return rect;
+  }
+  return {
+    x: frame.x + (rect.x * frame.width) / 100,
+    y: frame.y + (rect.y * frame.height) / 100,
+    width: (rect.width * frame.width) / 100,
+    height: (rect.height * frame.height) / 100,
+  };
+}
+
+/** A rectangle in percent of an area, in percent of a frame in that area instead. */
+function rectToFrame(rect: Rect, frame: Rect): Rect {
+  if (isWhole(frame)) {
+    return rect;
+  }
+  return {
+    x: ((rect.x - frame.x) / frame.width) * 100,
+    y: ((rect.y - frame.y) / frame.height) * 100,
+    width: (rect.width / frame.width) * 100,
+    height: (rect.height / frame.height) * 100,
+  };
+}
+
+/**
+ * A path in percent of a frame, in percent of the area the frame lies in instead. Corner radii
+ * are multiplied by `radius`, for when the two are measured in different pixels.
+ */
+function pathFromFrame(path: FreePath, frame: Rect, radius = 1): FreePath {
+  if (isWhole(frame) && radius === 1) {
+    return path;
+  }
+  const sx = frame.width / 100;
+  const sy = frame.height / 100;
+  return {
+    ...path,
+    nodes: path.nodes.map((node) => ({
+      ...node,
+      x: frame.x + node.x * sx,
+      y: frame.y + node.y * sy,
+      handleIn: { x: node.handleIn.x * sx, y: node.handleIn.y * sy },
+      handleOut: { x: node.handleOut.x * sx, y: node.handleOut.y * sy },
+      ...(node.radius === undefined ? {} : { radius: node.radius * radius }),
+    })),
+  };
+}
+
+/** A path in percent of an area, in percent of a frame in that area instead. */
+function pathToFrame(path: FreePath, frame: Rect): FreePath {
+  if (isWhole(frame)) {
+    return path;
+  }
+  const sx = 100 / frame.width;
+  const sy = 100 / frame.height;
+  return {
+    ...path,
+    nodes: path.nodes.map((node) => ({
+      ...node,
+      x: (node.x - frame.x) * sx,
+      y: (node.y - frame.y) * sy,
+      handleIn: { x: node.handleIn.x * sx, y: node.handleIn.y * sy },
+      handleOut: { x: node.handleOut.x * sx, y: node.handleOut.y * sy },
+    })),
+  };
+}
+
+/** A rectangle shrunk around its centre, keeping its ratio, and moved to fit inside a region. */
+function containRect(rect: Rect, region: Rect): Rect {
+  const scale = Math.min(1, region.width / rect.width, region.height / rect.height);
+  const width = rect.width * scale;
+  const height = rect.height * scale;
+  const x = rect.x + (rect.width - width) / 2;
+  const y = rect.y + (rect.height - height) / 2;
+  return {
+    x: clamp(x, region.x, region.x + region.width - width),
+    y: clamp(y, region.y, region.y + region.height - height),
+    width,
+    height,
+  };
+}
+
+function isInside(rect: Rect, region: Rect): boolean {
+  const slack = 1e-9;
+  return (
+    rect.x >= region.x - slack &&
+    rect.y >= region.y - slack &&
+    rect.x + rect.width <= region.x + region.width + slack &&
+    rect.y + rect.height <= region.y + region.height + slack
+  );
+}
+
+/**
+ * Keeps an image layer's mask on the artboard, for an image that reaches past its edges: a
+ * rectangle or circle shrinks and moves inside, keeping its ratio, and nodes move to the edge.
+ */
+function keepMaskInside(shape: Shape): Shape {
+  const mask = shape.image?.mask;
+  if (!mask) {
+    return shape;
+  }
+  const part = imageOnArtboard(shape);
+  if (mask.kind !== 'free') {
+    return isInside(mask.rect, part)
+      ? shape
+      : withMask(shape, { ...mask, rect: containRect(mask.rect, part) });
+  }
+  const inside = (node: Point) =>
+    node.x >= part.x &&
+    node.x <= part.x + part.width &&
+    node.y >= part.y &&
+    node.y <= part.y + part.height;
+  if (mask.path.nodes.every(inside)) {
+    return shape;
+  }
+  const nodes = mask.path.nodes.map((node) => ({
+    ...node,
+    x: clamp(node.x, part.x, part.x + part.width),
+    y: clamp(node.y, part.y, part.y + part.height),
+  }));
+  return withMask(shape, { ...mask, path: { ...mask.path, nodes } });
+}
+
+/**
  * Gives an image layer a mask of a kind, or shows all of it again with null. A new mask covers
- * as much of the image as its ratio allows, so nothing is hidden until it is edited. A mask of
- * another kind stays where it was, like a shape turned into another kind.
+ * as much of the image on the artboard as its ratio allows, so nothing is hidden until it is
+ * edited. A mask of another kind stays where it was, like a shape turned into another kind.
+ * Without a mask all of the image shows, so one that reaches past the artboard's edges moves
+ * inside, and shrinks if it has to.
  */
 export function setImageMask(shape: Shape, kind: ShapeKind | null): Shape {
   const image = shape.image;
@@ -489,12 +662,13 @@ export function setImageMask(shape: Shape, kind: ShapeKind | null): Shape {
     return shape;
   }
   if (kind === null) {
-    return withMask(shape, null);
+    const rect = isInside(shape.rect, WHOLE) ? shape.rect : containRect(shape.rect, WHOLE);
+    return { ...withMask(shape, null), rect };
   }
   const size = imageSize(image);
   const ratio = percentRatio(shape, size);
   if (!current) {
-    const rect = fitToRatio(WHOLE, ratio);
+    const rect = fitToRatio(imageOnArtboard(shape), ratio);
     return withMask(shape, { kind, rect, path: kind === 'free' ? pathFromRect(rect) : EMPTY_PATH });
   }
   if (kind === 'free') {
@@ -506,7 +680,7 @@ export function setImageMask(shape: Shape, kind: ShapeKind | null): Shape {
     current.kind === 'free'
       ? fitToRatio(pathBounds(current.path, size) ?? current.rect, ratio)
       : current.rect;
-  return withMask(shape, { kind, rect, path: EMPTY_PATH });
+  return keepMaskInside(withMask(shape, { kind, rect, path: EMPTY_PATH }));
 }
 
 /**
@@ -523,29 +697,88 @@ export function imageOutline(
     return { kind: 'rect', rect: shape.rect, path: EMPTY_PATH };
   }
   const frame = shape.rect;
-  const sx = frame.width / 100;
-  const sy = frame.height / 100;
   const pixels = (frame.width * size.width) / 100 / image.width;
   return {
     kind: mask.kind,
+    rect: rectFromFrame(mask.rect, frame),
+    path: pathFromFrame(mask.path, frame, pixels),
+  };
+}
+
+/**
+ * Moves and scales an image layer so that what it shows fills a box, in percent of the
+ * artboard: how the box around it is dragged and resized. The box should keep the ratio of the
+ * one around what shows ({@link layerRatio}), so the image isn't stretched.
+ */
+export function fitImageToBox(shape: Shape, box: Rect, size: Size): Shape {
+  const from = shapeArea(shape, size);
+  if (shape.kind !== 'image' || !from) {
+    return shape;
+  }
+  // One scale for both sides, so rounding never stretches the image.
+  const scale = box.width / from.width;
+  const { rect } = shape;
+  return {
+    ...shape,
     rect: {
-      x: frame.x + mask.rect.x * sx,
-      y: frame.y + mask.rect.y * sy,
-      width: mask.rect.width * sx,
-      height: mask.rect.height * sy,
-    },
-    path: {
-      ...mask.path,
-      nodes: mask.path.nodes.map((node) => ({
-        ...node,
-        x: frame.x + node.x * sx,
-        y: frame.y + node.y * sy,
-        handleIn: { x: node.handleIn.x * sx, y: node.handleIn.y * sy },
-        handleOut: { x: node.handleOut.x * sx, y: node.handleOut.y * sy },
-        ...(node.radius === undefined ? {} : { radius: node.radius * pixels }),
-      })),
+      x: box.x + (rect.x - from.x) * scale,
+      y: box.y + (rect.y - from.y) * scale,
+      width: rect.width * scale,
+      height: rect.height * scale,
     },
   };
+}
+
+/**
+ * How an image layer's mask is edited, for the editors, which keep what they edit inside their
+ * area: the area is the part of the image on the artboard (`part`, in percent of the image), so
+ * the mask can't be moved off the artboard. `frame` is that part in percent of the artboard,
+ * where the editor lies; `mask` is in percent of the part, and `size` is the part's size in
+ * image pixels, for the mask's ratio and corner radii. Null for an image without a mask.
+ */
+export interface MaskFrame {
+  frame: Rect;
+  part: Rect;
+  size: Size;
+  ratio: number | null;
+  mask: ImageMask;
+}
+
+export function maskFrame(shape: Shape): MaskFrame | null {
+  const image = shape.image;
+  const mask = image?.mask;
+  if (!image || !mask) {
+    return null;
+  }
+  const part = imageOnArtboard(shape);
+  const size = {
+    width: (image.width * part.width) / 100,
+    height: (image.height * part.height) / 100,
+  };
+  return {
+    frame: rectFromFrame(part, shape.rect),
+    part,
+    size,
+    ratio: percentRatio(shape, size),
+    mask: {
+      kind: mask.kind,
+      rect: rectToFrame(mask.rect, part),
+      path: pathToFrame(mask.path, part),
+    },
+  };
+}
+
+/** Changes an image layer's mask from its editor: `change` is in percent of the `part`. */
+export function updateMaskInFrame(
+  drawing: Drawing,
+  id: string,
+  part: Rect,
+  change: { rect?: Rect; path?: FreePath },
+): Drawing {
+  return updateMask(drawing, id, {
+    ...(change.rect ? { rect: rectFromFrame(change.rect, part) } : {}),
+    ...(change.path ? { path: pathFromFrame(change.path, part) } : {}),
+  });
 }
 
 /** The shape's ratio, expressed as percent width / percent height for an artboard of this size. */
@@ -652,7 +885,7 @@ export function setShapeRatio(shape: Shape, ratio: RatioPreset, size: Size): Sha
   if (next.image) {
     const mask = next.image.mask;
     return mask && mask.kind !== 'free'
-      ? withMask(next, { ...mask, rect: fitToRatio(mask.rect, maskRatio(next)) })
+      ? keepMaskInside(withMask(next, { ...mask, rect: fitToRatio(mask.rect, maskRatio(next)) }))
       : next;
   }
   return { ...next, rect: fitToRatio(shape.rect, percentRatio(next, size)) };
@@ -670,21 +903,22 @@ export function setShapeOrientation(shape: Shape, orientation: Orientation, size
       return next;
     }
     const turned = turnRect(mask.rect, next.image.width / next.image.height);
-    return withMask(next, { ...mask, rect: fitToRatio(turned, maskRatio(next)) });
+    return keepMaskInside(withMask(next, { ...mask, rect: fitToRatio(turned, maskRatio(next)) }));
   }
   const turned = turnRect(shape.rect, size.width / size.height);
   return { ...next, rect: fitToRatio(turned, percentRatio(next, size)) };
 }
 
-/** The furthest right and down the shapes reach, in pixels: the smallest artboard that holds them. */
+/**
+ * The furthest right and down the shapes reach, in pixels: the smallest artboard that holds them.
+ * For an image, that is what it shows; the rest of it may be cut off.
+ */
 export function minArtboardSize(drawing: Drawing): Size {
+  const size = artboardSize(drawing);
   let right = 0;
   let bottom = 0;
   for (const shape of drawing.shapes) {
-    const xs =
-      shape.kind === 'free' ? shape.path.nodes.map((n) => n.x) : [shape.rect.x + shape.rect.width];
-    const ys =
-      shape.kind === 'free' ? shape.path.nodes.map((n) => n.y) : [shape.rect.y + shape.rect.height];
+    const { xs, ys } = movedExtent(shape, size);
     right = Math.max(right, ...xs);
     bottom = Math.max(bottom, ...ys);
   }
@@ -698,7 +932,7 @@ export function minArtboardSize(drawing: Drawing): Size {
 /**
  * Changes the artboard's size, keeping each shape's size and position in pixels: the artboard
  * grows or shrinks to the right and bottom. It doesn't shrink past {@link minArtboardSize}, so
- * no shape is cut off.
+ * no shape is cut off, though an image may reach further past the edges than before.
  */
 export function resizeArtboard(drawing: Drawing, width: number, height: number): Drawing {
   const min = minArtboardSize(drawing);
@@ -709,14 +943,17 @@ export function resizeArtboard(drawing: Drawing, width: number, height: number):
   }
   const sx = drawing.width / w;
   const sy = drawing.height / h;
-  const scaleRect = (rect: Rect): Rect => {
-    const rw = Math.min(rect.width * sx, 100);
-    const rh = Math.min(rect.height * sy, 100);
+  const scaleRect = (rect: Rect, inside: boolean): Rect => {
+    const rw = rect.width * sx;
+    const rh = rect.height * sy;
+    if (!inside) {
+      return { x: rect.x * sx, y: rect.y * sy, width: rw, height: rh };
+    }
     return {
-      x: clamp(rect.x * sx, 0, 100 - rw),
-      y: clamp(rect.y * sy, 0, 100 - rh),
-      width: rw,
-      height: rh,
+      x: clamp(rect.x * sx, 0, 100 - Math.min(rw, 100)),
+      y: clamp(rect.y * sy, 0, 100 - Math.min(rh, 100)),
+      width: Math.min(rw, 100),
+      height: Math.min(rh, 100),
     };
   };
   const scalePath = (path: FreePath): FreePath => ({
@@ -735,7 +972,8 @@ export function resizeArtboard(drawing: Drawing, width: number, height: number):
     height: h,
     shapes: drawing.shapes.map((shape) => ({
       ...shape,
-      rect: scaleRect(shape.rect),
+      // An image keeps its size in pixels even where it reaches past the edges.
+      rect: scaleRect(shape.rect, shape.kind !== 'image'),
       path: scalePath(shape.path),
     })),
   };
