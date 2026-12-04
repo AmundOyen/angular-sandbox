@@ -4,6 +4,7 @@ import {
   arrangeShapes,
   contentBounds,
   convertShape,
+  createImageShape,
   createShape,
   DEFAULT_TEMPLATE,
   Drawing,
@@ -11,6 +12,9 @@ import {
   duplicateShape,
   duplicateShapes,
   EMPTY_DRAWING,
+  ImageMask,
+  imageOutline,
+  layerRatio,
   minArtboardSize,
   moveShapes,
   moveShapeTo,
@@ -18,12 +22,14 @@ import {
   removeShapes,
   resizeArtboard,
   selectionBounds,
+  setImageMask,
   setShapeOrientation,
   setShapeRatio,
   Shape,
   shapeGraphic,
   shapeLines,
   shapesTouching,
+  updateMask,
   updateShapes,
 } from './drawing';
 
@@ -486,6 +492,215 @@ describe('several shapes', () => {
       expect(arrangeShapes(four, ['c', 'd'], 'forward')).toBe(four);
       expect(arrangeShapes(four, ['a', 'b'], 'back')).toBe(four);
       expect(arrangeShapes(four, [], 'front')).toBe(four);
+    });
+  });
+});
+
+describe('image layers', () => {
+  const SRC = 'data:image/png;base64,iVBORw0KGgo=';
+  /** A 400 × 300 px image, which an 800 × 600 artboard shows at its own size. */
+  const photo = { src: SRC, width: 400, height: 300, name: 'Beach.photo.png' };
+
+  /** An image 320 × 360 px at 160, 60 on the artboard, with a mask. */
+  function image(mask: ImageMask | null): Shape {
+    return shape({
+      id: 'i',
+      name: 'Photo',
+      kind: 'image',
+      rect: { x: 20, y: 10, width: 40, height: 60 },
+      fill: null,
+      stroke: null,
+      image: { src: SRC, width: 400, height: 450, mask },
+    });
+  }
+
+  describe('createImageShape', () => {
+    it('adds an image at its own size in the middle, showing all of it', () => {
+      const created = createImageShape(drawing(), photo);
+
+      expect(created).toEqual(
+        expect.objectContaining({
+          name: 'Beach.photo',
+          kind: 'image',
+          rect: { x: 25, y: 25, width: 50, height: 50 },
+          fill: null,
+          stroke: null,
+          image: { src: SRC, width: 400, height: 300, mask: null },
+        }),
+      );
+    });
+
+    it('shrinks a big image to fit and keeps it inside around a point', () => {
+      const wide = { src: SRC, width: 1600, height: 600 };
+      // 1600 px shrinks to 80% of 800 px, and 600 px with it to 240 px.
+      expect(createImageShape(drawing(), wide, { x: 90, y: 50 }).rect).toEqual({
+        x: 20,
+        y: 30,
+        width: 80,
+        height: 40,
+      });
+    });
+
+    it('numbers images without a file name', () => {
+      const first = createImageShape(drawing(), { ...photo, name: undefined });
+      expect(first.name).toBe('Image 1');
+      expect(createImageShape(drawing(first), { ...photo, name: '.png' }).name).toBe('Image 2');
+    });
+  });
+
+  it("resizes an image at its own ratio, in the artboard's percent", () => {
+    const created = createImageShape(drawing(), { src: SRC, width: 1600, height: 600 });
+    // 1600 / 600 for an 800 / 600 artboard.
+    expect(layerRatio(created, SIZE)).toBeCloseTo(2);
+    expect(layerRatio(shape({ kind: 'free' }), SIZE)).toBeNull();
+    expect(layerRatio(shape({ ratio: ratio('1:1') }), SIZE)).toBeCloseTo(0.75);
+  });
+
+  describe('setImageMask', () => {
+    it('starts as all of the image, fitted to the ratio', () => {
+      expect(setImageMask(image(null), 'rect').image!.mask).toEqual({
+        kind: 'rect',
+        rect: { x: 0, y: 0, width: 100, height: 100 },
+        path: EMPTY_PATH,
+      });
+      // 1:1 on a 400 × 450 px image.
+      const square = setImageMask({ ...image(null), ratio: ratio('1:1') }, 'circle').image!.mask!;
+      expect(square.rect.width).toBeCloseTo(100);
+      expect(square.rect.height).toBeCloseTo((400 / 450) * 100);
+      expect(setImageMask(image(null), 'free').image!.mask!.path.nodes).toHaveLength(4);
+    });
+
+    it('keeps its place when it becomes another kind', () => {
+      const circle = image({
+        kind: 'circle',
+        rect: { x: 10, y: 20, width: 40, height: 40 },
+        path: EMPTY_PATH,
+      });
+
+      const free = setImageMask(circle, 'free').image!.mask!;
+      expect(free.kind).toBe('free');
+      expect(pathBounds(free.path)).toEqual({ x: 10, y: 20, width: 40, height: 40 });
+
+      const back = setImageMask({ ...circle, image: { ...circle.image!, mask: free } }, 'rect');
+      expect(back.image!.mask!.rect).toEqual({ x: 10, y: 20, width: 40, height: 40 });
+      expect(setImageMask(circle, 'rect').image!.mask!.rect).toEqual(circle.image!.mask!.rect);
+    });
+
+    it('shows all of the image again without one, and leaves shapes alone', () => {
+      const masked = image({
+        kind: 'rect',
+        rect: { x: 10, y: 20, width: 40, height: 40 },
+        path: EMPTY_PATH,
+      });
+      expect(setImageMask(masked, null).image!.mask).toBeNull();
+      expect(setImageMask(masked, 'rect')).toBe(masked);
+      expect(setImageMask(shape(), 'circle')).toEqual(shape());
+    });
+
+    it('fits a mask to a new ratio, not the image', () => {
+      const masked = setImageMask(image(null), 'rect');
+      const square = setShapeRatio(masked, ratio('1:1'), SIZE);
+
+      expect(square.rect).toEqual(masked.rect);
+      expect(square.image!.mask!.rect.height).toBeCloseTo((400 / 450) * 100);
+    });
+  });
+
+  it('places its mask on the image, in percent of the artboard', () => {
+    const masked = image({
+      kind: 'free',
+      rect: { x: 0, y: 0, width: 100, height: 100 },
+      path: {
+        closed: true,
+        nodes: [
+          {
+            x: 50,
+            y: 50,
+            smooth: false,
+            mirrored: false,
+            radius: 10,
+            handleIn: { x: 0, y: 0 },
+            handleOut: { x: 10, y: 0 },
+          },
+        ],
+      },
+    });
+    const outline = imageOutline(masked, SIZE);
+    const [node] = outline.path.nodes;
+
+    expect([node.x, node.y]).toEqual([40, 40]);
+    expect(node.handleOut).toEqual({ x: 4, y: 0 });
+    // 400 px of image shown 320 px wide.
+    expect(node.radius).toBeCloseTo(8);
+    expect(imageOutline(image(null), SIZE).rect).toEqual(masked.rect);
+  });
+
+  describe('masked by a circle', () => {
+    const masked = image({
+      kind: 'circle',
+      rect: { x: 50, y: 0, width: 50, height: 50 },
+      path: EMPTY_PATH,
+    });
+
+    it('covers only the part that shows, to select, snap to and crop', () => {
+      const visible = { x: 40, y: 10, width: 20, height: 30 };
+      expect(selectionBounds(drawing(masked), ['i'])).toEqual(visible);
+      expect(shapesTouching(drawing(masked), { x: 20, y: 50, width: 10, height: 10 })).toEqual([]);
+      expect(shapeLines(drawing(masked)).xs).toEqual([40, 50, 60]);
+      expect(contentBounds(drawing(masked))).toEqual({ x: 320, y: 60, width: 160, height: 180 });
+    });
+
+    it('moves with its mask but keeps the whole image inside', () => {
+      const moved = moveShapes(drawing(masked), ['i'], 50, 0).shapes[0];
+      expect(moved.rect.x).toBe(60);
+      expect(moved.image).toBe(masked.image);
+      expect(minArtboardSize(drawing(masked))).toEqual({ width: 480, height: 420 });
+    });
+
+    it('changes only its mask', () => {
+      const changed = updateMask(drawing(masked), 'i', {
+        rect: { x: 0, y: 0, width: 10, height: 10 },
+      });
+      expect(changed.shapes[0].image!.mask!).toEqual(
+        expect.objectContaining({ kind: 'circle', rect: { x: 0, y: 0, width: 10, height: 10 } }),
+      );
+      expect(
+        updateMask(drawing(image(null)), 'i', { rect: masked.rect }).shapes[0].image!.mask,
+      ).toBeNull();
+    });
+
+    it("isn't turned into a shape", () => {
+      expect(convertShape(masked, 'rect', SIZE, [])).toBe(masked);
+    });
+
+    it('is drawn as the image cut to an ellipse, with the stroke around it', () => {
+      const graphic = shapeGraphic({ ...masked, stroke: '#ff0000' }, SIZE);
+      expect(graphic).toEqual({
+        id: 'i',
+        paint: { fill: 'none', stroke: '#ff0000', strokeWidth: 2 },
+        element: 'image',
+        href: SRC,
+        x: 160,
+        y: 60,
+        width: 320,
+        height: 360,
+        clip: { element: 'ellipse', cx: 400, cy: 150, rx: 80, ry: 90 },
+      });
+    });
+
+    it('is written to SVG with a clip path', () => {
+      const svg = drawingToSvg(drawing(shape(), { ...masked, stroke: '#ff0000' }));
+
+      expect(svg).toContain(
+        '<clipPath id="clip-2"><ellipse cx="400" cy="150" rx="80" ry="90"/></clipPath>',
+      );
+      expect(svg).toContain(
+        `<image href="${SRC}" x="160" y="60" width="320" height="360" preserveAspectRatio="none" clip-path="url(#clip-2)"/>`,
+      );
+      expect(svg).toContain(
+        '<ellipse cx="400" cy="150" rx="80" ry="90" fill="none" stroke="#ff0000" stroke-width="2"/>',
+      );
+      expect(drawingToSvg(drawing(masked))).not.toContain('fill="none"');
     });
   });
 });

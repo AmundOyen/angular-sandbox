@@ -1,4 +1,4 @@
-import { effect, Injectable, signal } from '@angular/core';
+import { DestroyRef, effect, inject, Injectable, signal } from '@angular/core';
 import {
   Drawing,
   DrawingFit,
@@ -12,9 +12,16 @@ import {
 export const DRAWING_STORAGE_KEY = 'angular-sandbox.shapes.drawing';
 
 /**
- * Holds the drawing and how it is being edited. The drawing is saved in `localStorage` after
- * every change, so it is still there after a reload; the undo history and the selection last
- * for the session.
+ * How long the drawing must stay the same before it is saved, in milliseconds, so dragging a
+ * drawing with images in it doesn't write it out on every frame.
+ */
+export const SAVE_DELAY = 300;
+
+/**
+ * Holds the drawing and how it is being edited. The drawing is saved in `localStorage` shortly
+ * after every change, and when the page is left, so it is still there after a reload; the undo
+ * history and the selection last for the session. If it is too big to save, `saveFailed` says
+ * so.
  */
 @Injectable({ providedIn: 'root' })
 export class ShapesStore {
@@ -23,6 +30,13 @@ export class ShapesStore {
   readonly selected = signal<readonly string[]>([]);
   readonly snap = signal(true);
   readonly fit = signal<DrawingFit>('canvas');
+  /** Whether images can be added to the drawing. */
+  readonly images = signal(true);
+  /** Whether the last save failed, most likely because the drawing's images are too big. */
+  readonly saveFailed = signal(false);
+
+  private pending: Drawing | null = null;
+  private timer: ReturnType<typeof setTimeout> | undefined;
 
   constructor() {
     // Not until the drawing changes, so a saved drawing that can't be read (say, from a newer
@@ -33,9 +47,27 @@ export class ShapesStore {
       const drawing = this.drawing();
       changed ||= drawing !== restored;
       if (changed) {
-        saveDrawing(drawing);
+        this.pending = drawing;
+        clearTimeout(this.timer);
+        this.timer = setTimeout(() => this.flush(), SAVE_DELAY);
       }
     });
+    const flush = () => this.flush();
+    addEventListener('pagehide', flush);
+    inject(DestroyRef).onDestroy(() => {
+      removeEventListener('pagehide', flush);
+      this.flush();
+    });
+  }
+
+  /** Saves a change that is waiting to be saved, now. */
+  flush(): void {
+    clearTimeout(this.timer);
+    const drawing = this.pending;
+    this.pending = null;
+    if (drawing) {
+      this.saveFailed.set(!saveDrawing(drawing));
+    }
   }
 }
 
@@ -49,10 +81,12 @@ function restoreDrawing(): Drawing {
   }
 }
 
-function saveDrawing(drawing: Drawing): void {
+/** Whether the drawing could be saved; storage can be full or unavailable (private mode). */
+function saveDrawing(drawing: Drawing): boolean {
   try {
     localStorage.setItem(DRAWING_STORAGE_KEY, drawingToJson(drawing));
+    return true;
   } catch {
-    // Storage can be unavailable (private mode, quota); the drawing then lasts for the session.
+    return false;
   }
 }

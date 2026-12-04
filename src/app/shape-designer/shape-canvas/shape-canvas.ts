@@ -35,13 +35,18 @@ import {
   DEFAULT_TEMPLATE,
   Drawing,
   findShape,
+  imageSize,
+  layerRatio,
+  maskRatio,
   moveShapes,
   percentRatio,
   selectionBounds,
+  setImageMask,
   Shape,
   shapeLines,
   shapesTouching,
   ShapeTemplate,
+  updateMask,
   updateShape,
 } from '../drawing';
 import { ShapeGraphics } from '../shape-graphics/shape-graphics';
@@ -61,6 +66,12 @@ const STEP = 1;
 const BIG_STEP = 10;
 
 const NO_GUIDES = { x: null, y: null };
+
+/** Image files dropped on the artboard, and where, in percent of it. */
+export interface ImageDrop {
+  files: File[];
+  at: Point;
+}
 
 /** Whether a press adds to the selection or takes from it, rather than replacing it. */
 function isAdditive(event: MouseEvent): boolean {
@@ -84,6 +95,11 @@ function isAdditive(event: MouseEvent): boolean {
  * With `snap`, moved shapes line up their edges and centres with the artboard's and the other
  * shapes', and so do the corners of a shape being drawn; Alt skips snapping.
  *
+ * A selected image is resized at its own aspect ratio, with what its mask hides shown faintly.
+ * Double-clicking it, or setting `editingMask`, edits its mask instead, with the same editors laid
+ * over the image; pressing anywhere else ends that. With `acceptImages`, image files dropped on
+ * the artboard are passed on in `imageDrop`.
+ *
  * Like the editors, it changes `drawing` as the user works and emits `edited` with the drawing
  * as it was before each finished edit, so the edit can be undone.
  */
@@ -106,9 +122,14 @@ export class ShapeCanvas {
   readonly snap = input(true);
   readonly canUndo = input(false);
   readonly canRedo = input(false);
+  /** Whether the selected image's mask is edited, rather than the image itself. */
+  readonly editingMask = model(false);
+  /** Whether image files can be dropped on the artboard. */
+  readonly acceptImages = input(false);
 
   /** Emits the drawing as it was before a finished edit, so the edit can be undone. */
   readonly edited = output<Drawing>();
+  readonly imageDrop = output<ImageDrop>();
   readonly undo = output<void>();
   readonly redo = output<void>();
 
@@ -142,8 +163,27 @@ export class ShapeCanvas {
   /** The selected shape's ratio in percent space, which its rectangle keeps while resized. */
   protected readonly ratio = computed(() => {
     const shape = this.single();
-    return shape ? percentRatio(shape, this.size()) : null;
+    return shape ? layerRatio(shape, this.size()) : null;
   });
+
+  /** The selected image's mask while it is being edited, its ratio, and the image's size. */
+  protected readonly maskEditor = computed(() => {
+    const shape = this.single();
+    const mask = shape?.image?.mask;
+    if (!this.editingMask() || !shape?.image || !mask) {
+      return null;
+    }
+    return { mask, ratio: maskRatio(shape), size: imageSize(shape.image) };
+  });
+
+  /** The selected image, which shows what its mask hides too. */
+  protected readonly revealed = computed(() => {
+    const shape = this.single();
+    return shape?.kind === 'image' ? shape.id : null;
+  });
+
+  /** Whether image files are being dragged over the artboard. */
+  protected readonly dropping = signal(false);
 
   /** The other shapes' edges and centres, for the editors to snap to. */
   protected readonly otherLines = computed(() =>
@@ -172,6 +212,8 @@ export class ShapeCanvas {
       }
       return;
     }
+    // Pressing anywhere but the mask ends editing it.
+    this.editingMask.set(false);
     this.stage().nativeElement.focus({ preventScroll: true });
     const point = this.toPoint(event);
     const tool = this.tool();
@@ -288,6 +330,59 @@ export class ShapeCanvas {
     }
   }
 
+  /** Double-clicking the selected image edits its mask, which starts as all of the image. */
+  protected onDoubleClick(): void {
+    const shape = this.single();
+    if (!shape?.image || this.editingMask() || this.tool() !== 'select') {
+      return;
+    }
+    if (!shape.image.mask) {
+      const before = this.drawing();
+      this.drawing.set(updateShape(before, shape.id, setImageMask(shape, 'rect')));
+      this.edited.emit(before);
+    }
+    this.selectedNode.set(null);
+    this.editingMask.set(true);
+  }
+
+  protected onDragOver(event: DragEvent): void {
+    if (this.acceptImages() && event.dataTransfer?.types.includes('Files')) {
+      event.preventDefault();
+      event.dataTransfer.dropEffect = 'copy';
+      this.dropping.set(true);
+    }
+  }
+
+  protected onDrop(event: DragEvent): void {
+    this.dropping.set(false);
+    if (!this.acceptImages()) {
+      return;
+    }
+    const files = [...(event.dataTransfer?.files ?? [])].filter((file) =>
+      file.type.startsWith('image/'),
+    );
+    event.preventDefault();
+    if (files.length) {
+      this.imageDrop.emit({ files, at: this.toPoint(event) });
+    }
+  }
+
+  protected setMaskRect(id: string, rect: Rect): void {
+    this.drawing.update((d) => updateMask(d, id, { rect }));
+  }
+
+  protected setMaskPath(id: string, path: FreePath): void {
+    this.drawing.update((d) => updateMask(d, id, { path }));
+  }
+
+  protected recordMaskRect(id: string, before: Rect): void {
+    this.edited.emit(updateMask(this.drawing(), id, { rect: before }));
+  }
+
+  protected recordMaskPath(id: string, before: FreePath): void {
+    this.edited.emit(updateMask(this.drawing(), id, { path: before }));
+  }
+
   protected setPath(id: string, path: FreePath): void {
     this.drawing.update((d) => updateShape(d, id, { path }));
   }
@@ -344,6 +439,7 @@ export class ShapeCanvas {
     if (ids.length !== current.length || ids.some((id, i) => id !== current[i])) {
       this.selected.set(ids);
       this.selectedNode.set(null);
+      this.editingMask.set(false);
     }
   }
 
@@ -371,7 +467,7 @@ export class ShapeCanvas {
     event.preventDefault();
   }
 
-  private toPoint(event: PointerEvent): Point {
+  private toPoint(event: MouseEvent): Point {
     const box = this.stage().nativeElement.getBoundingClientRect();
     return {
       x: box.width ? ((event.clientX - box.left) / box.width) * 100 : 0,

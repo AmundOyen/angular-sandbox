@@ -10,6 +10,7 @@ import {
   EMPTY_HISTORY,
   Shape,
 } from '../drawing';
+import { ImageReader } from '../image-reader';
 import { ShapeDesigner } from './shape-designer';
 
 function shape(id: string, name: string, change: Partial<Shape> = {}): Shape {
@@ -36,7 +37,13 @@ const START: Drawing = {
 @Component({
   imports: [ShapeDesigner],
   template: `
-    <shape-designer [(drawing)]="drawing" [(history)]="history" [(selected)]="selected" />
+    <shape-designer
+      [(drawing)]="drawing"
+      [(history)]="history"
+      [(selected)]="selected"
+      [images]="images()"
+      (imageError)="errors.push($event)"
+    />
     <input class="outside" />
   `,
 })
@@ -44,6 +51,8 @@ class Host {
   readonly drawing = signal(START);
   readonly history = signal<DrawingHistory>(EMPTY_HISTORY);
   readonly selected = signal<readonly string[]>([]);
+  readonly images = signal(false);
+  readonly errors: string[] = [];
 }
 
 describe('ShapeDesigner', () => {
@@ -394,6 +403,145 @@ describe('ShapeDesigner', () => {
     await fixture.whenStable();
     expect(designer.snap()).toBe(false);
     expect(snap.getAttribute('aria-checked')).toBe('false');
+  });
+
+  describe('images', () => {
+    const photo = { src: 'data:image/png;base64,AAAA', width: 400, height: 300, name: 'beach.png' };
+    const addButton = () => query<HTMLButtonElement>('.add-image');
+    const image = () => host.drawing().shapes.find((s) => s.kind === 'image')!;
+
+    it('can only be added with `images`', async () => {
+      expect(addButton()).toBeNull();
+      expect(query('.hint').textContent).not.toContain('add an image');
+
+      host.images.set(true);
+      await fixture.whenStable();
+      expect(addButton().textContent).toContain('Image');
+      expect(query('.hint').textContent).toContain('add an image');
+    });
+
+    it('opens the file picker from the button or with I', async () => {
+      host.images.set(true);
+      await fixture.whenStable();
+      const picker = query<HTMLInputElement>('[data-testid="image-input"]');
+      const click = vi.spyOn(picker, 'click').mockImplementation(() => undefined);
+
+      addButton().click();
+      await press('i');
+      expect(click).toHaveBeenCalledTimes(2);
+    });
+
+    it('reads picked files into layers, and says which could not be read', async () => {
+      host.images.set(true);
+      await fixture.whenStable();
+      vi.spyOn(TestBed.inject(ImageReader), 'read').mockImplementation((file: File) =>
+        file.name.endsWith('.png') ? Promise.resolve(photo) : Promise.reject(new Error('no')),
+      );
+      const picker = query<HTMLInputElement>('[data-testid="image-input"]');
+      Object.defineProperty(picker, 'files', {
+        value: [new File([''], 'notes.txt'), new File([''], 'beach.png')],
+      });
+      picker.dispatchEvent(new Event('change'));
+      await vi.waitFor(() => expect(host.drawing().shapes).toHaveLength(3));
+
+      expect(host.errors).toEqual(['Could not read notes.txt as an image.']);
+      expect(image().name).toBe('beach');
+    });
+
+    describe('added', () => {
+      beforeEach(async () => {
+        designer.addImage(photo);
+        await fixture.whenStable();
+      });
+
+      it('goes on top, selected, as a step that can be undone', () => {
+        expect(ids()).toHaveLength(3);
+        expect(host.selected()).toEqual([image().id]);
+        expect(query('.properties-title').textContent).toBe('beach');
+        expect(query('.readout').textContent).toContain('beach: x 200, y 150 · 400 × 300 px');
+
+        designer.undo();
+        expect(ids()).toEqual(['a', 'b']);
+      });
+
+      it('has a mask and a stroke instead of a kind and a fill', () => {
+        expect(query('.image-size').textContent).toContain('400 × 300 px image');
+        expect(query('[aria-label="Mask"]')).toBeTruthy();
+        expect(query('[aria-label="Shape"]')).toBeNull();
+        expect(query('input[aria-label="Fill hex code"]')).toBeNull();
+        expect(query('input[aria-label="Stroke hex code"]')).toBeTruthy();
+        expect(query('.ratios')).toBeNull();
+      });
+
+      it('is masked with a circle, which is then edited', async () => {
+        await toggle('[aria-label="Mask"]', 'Circle mask');
+
+        expect(image().image!.mask!.kind).toBe('circle');
+        expect(designer.editingMask()).toBe(true);
+        expect(query('.mask-frame app-rect-selector')).toBeTruthy();
+        expect(query('.edit-mask').textContent).toContain('Done');
+        expect(query('.hint').textContent).toContain('choose what shows of the image');
+        expect(query('[aria-label="Mask aspect ratio"]')).toBeTruthy();
+
+        await toggle('[aria-label="Mask aspect ratio"]', '1:1');
+        const { width, height } = image().image!.mask!.rect;
+        expect(width * 400).toBeCloseTo(height * 300);
+      });
+
+      it('stops editing a mask that an undo takes away', async () => {
+        designer.setMask('circle');
+        designer.undo();
+        await fixture.whenStable();
+
+        expect(image().image!.mask).toBeNull();
+        expect(designer.editingMask()).toBe(false);
+        expect(query('.edit-mask').textContent).toContain('Edit mask');
+      });
+
+      it('stops editing the mask with Escape before it lets go of the image', async () => {
+        designer.setMask('free');
+        await fixture.whenStable();
+        expect(query('.mask-frame app-path-selector')).toBeTruthy();
+
+        await press('Escape');
+        expect(designer.editingMask()).toBe(false);
+        expect(host.selected()).toEqual([image().id]);
+
+        await press('Escape');
+        expect(host.selected()).toEqual([]);
+      });
+
+      it('shows all of it again without a mask, and gets one back from Edit mask', async () => {
+        designer.setMask('rect');
+        await fixture.whenStable();
+        await toggle('[aria-label="Mask"]', 'No mask');
+        expect(image().image!.mask).toBeNull();
+        expect(designer.editingMask()).toBe(false);
+
+        query<HTMLButtonElement>('.edit-mask').click();
+        await fixture.whenStable();
+        expect(image().image!.mask!.kind).toBe('rect');
+        expect(designer.editingMask()).toBe(true);
+        expect(host.history().undo).toHaveLength(4);
+      });
+
+      it("doesn't give its look to the next shape drawn", async () => {
+        designer.setSelection(['a', image().id]);
+        designer.setTool('rect');
+        await fixture.whenStable();
+        stage().getBoundingClientRect = () =>
+          ({ left: 0, top: 0, width: 800, height: 600 }) as DOMRect;
+        const at = (type: string, x: number, y: number) =>
+          stage().dispatchEvent(new MouseEvent(type, { bubbles: true, clientX: x, clientY: y }));
+        at('pointerdown', 600, 60);
+        at('pointermove', 700, 300);
+        at('pointerup', 700, 300);
+
+        const created = host.drawing().shapes[3];
+        expect(created.kind).toBe('rect');
+        expect(created.fill).toBe(DEFAULT_TEMPLATE.fill);
+      });
+    });
   });
 
   describe('tools', () => {

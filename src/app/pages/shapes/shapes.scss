@@ -11,6 +11,27 @@ h2 {
 .hint {
   color: var(--mat-sys-on-surface-variant);
   margin: 12px 0 0;
+
+  // Saving failed: the drawing only lasts until the page is closed.
+  &.warning {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    color: var(--mat-sys-error);
+  }
+}
+
+.editor-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+
+  h2 {
+    margin: 0;
+  }
 }
 
 .file-bar {

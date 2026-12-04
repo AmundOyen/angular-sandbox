@@ -14,8 +14,12 @@
     overflow-x: auto;
   }
 
-  mat-slide-toggle {
+  mat-slide-toggle,
+  .add-image {
     align-self: center;
+  }
+
+  mat-slide-toggle {
     margin-left: 4px;
   }
 }
@@ -149,7 +153,8 @@
   color: var(--mat-sys-on-surface-variant);
 }
 
-.size-hint {
+.size-hint,
+.image-size {
   margin: 0;
   font: var(--mat-sys-body-small);
   color: var(--mat-sys-on-surface-variant);

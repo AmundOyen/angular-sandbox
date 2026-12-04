@@ -22,6 +22,12 @@
     cursor: crosshair;
   }
 
+  // Image files dragged over the artboard can be dropped on it.
+  &.dropping {
+    outline: 2px dashed var(--mat-sys-primary);
+    outline-offset: 2px;
+  }
+
   // A checkerboard shows where the artboard is transparent.
   &.transparent {
     background:
@@ -45,6 +51,13 @@ app-rect-selector,
 app-path-selector {
   position: absolute;
   inset: 0;
+}
+
+// The image whose mask is edited; its editor lies inside, in percent of the image.
+.mask-frame {
+  position: absolute;
+  box-sizing: border-box;
+  outline: 1px dashed var(--mat-sys-primary);
 }
 
 // Several selected shapes: each outlined in the primary colour, whatever its own paint, and a

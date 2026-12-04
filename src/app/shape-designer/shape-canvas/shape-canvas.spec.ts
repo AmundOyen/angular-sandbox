@@ -2,7 +2,7 @@ import { Component, signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { EMPTY_PATH, RATIO_PRESETS } from '../../shape-core';
 import { DEFAULT_TEMPLATE, Drawing, EMPTY_DRAWING, ShapeTemplate } from '../drawing';
-import { ShapeCanvas, ShapeTool } from './shape-canvas';
+import { ImageDrop, ShapeCanvas, ShapeTool } from './shape-canvas';
 
 /** One rectangle at 80, 60 that is 320 × 240 px on the 800 × 600 artboard. */
 const START: Drawing = {
@@ -29,6 +29,9 @@ const START: Drawing = {
       [(tool)]="tool"
       [template]="template()"
       [snap]="snap()"
+      [(editingMask)]="editingMask"
+      [acceptImages]="acceptImages()"
+      (imageDrop)="drops.push($event)"
       (edited)="edits.push($event)"
     />
   `,
@@ -40,6 +43,9 @@ class Host {
   readonly tool = signal<ShapeTool>('select');
   readonly template = signal<ShapeTemplate>(DEFAULT_TEMPLATE);
   readonly snap = signal(true);
+  readonly editingMask = signal(false);
+  readonly acceptImages = signal(true);
+  readonly drops: ImageDrop[] = [];
   readonly edits: Drawing[] = [];
 }
 
@@ -368,6 +374,140 @@ describe('ShapeCanvas', () => {
       drag(stage(), [59.5, 35], [80.5, 45]);
 
       expect(last().rect).toEqual({ x: 60, y: 35, width: 20, height: 10 });
+    });
+  });
+
+  describe('with an image', () => {
+    /** A 400 × 300 px image shown 320 × 240 px at 80, 60. */
+    const PHOTO: Drawing = {
+      ...START,
+      shapes: [
+        {
+          ...START.shapes[0],
+          id: 'i',
+          name: 'Photo',
+          kind: 'image',
+          fill: null,
+          stroke: null,
+          image: { src: 'data:image/png;base64,AAAA', width: 400, height: 300, mask: null },
+        },
+      ],
+    };
+    const mask = {
+      kind: 'rect' as const,
+      rect: { x: 0, y: 0, width: 50, height: 50 },
+      path: EMPTY_PATH,
+    };
+    const MASKED: Drawing = {
+      ...PHOTO,
+      shapes: [{ ...PHOTO.shapes[0], image: { ...PHOTO.shapes[0].image!, mask } }],
+    };
+    const image = () => element.querySelector('svg.artwork image[data-shape-id="i"]')!;
+
+    beforeEach(async () => {
+      host.drawing.set(MASKED);
+      await fixture.whenStable();
+    });
+
+    it('draws it cut to its mask, with a clip path of its own', () => {
+      const clip = image().getAttribute('clip-path')!;
+      const id = /^url\(#(.+)\)$/.exec(clip)![1];
+
+      expect(element.querySelector(`clipPath[id="${id}"] rect`)?.getAttribute('width')).toBe('160');
+      expect(image().getAttribute('width')).toBe('320');
+      expect(element.querySelector('image.revealed')).toBeNull();
+    });
+
+    it('resizes it at its own ratio, showing what its mask hides', async () => {
+      host.selected.set(['i']);
+      await fixture.whenStable();
+
+      expect(element.querySelectorAll('app-rect-selector .handle')).toHaveLength(4);
+      expect(element.querySelector('image.revealed')?.getAttribute('opacity')).toBe('0.3');
+      expect(element.querySelector('.mask-frame')).toBeNull();
+    });
+
+    it('edits the mask on double-click, giving it one first if it has none', async () => {
+      host.drawing.set(PHOTO);
+      host.selected.set(['i']);
+      await fixture.whenStable();
+
+      stage().dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+      await fixture.whenStable();
+
+      expect(host.editingMask()).toBe(true);
+      expect(shapes()[0].image!.mask).toEqual({
+        kind: 'rect',
+        rect: { x: 0, y: 0, width: 100, height: 100 },
+        path: EMPTY_PATH,
+      });
+      expect(host.edits).toEqual([PHOTO]);
+      const frame = element.querySelector('.mask-frame') as HTMLElement;
+      expect([frame.style.left, frame.style.width]).toEqual(['10%', '40%']);
+      expect(frame.querySelector('app-rect-selector')).toBeTruthy();
+    });
+
+    it('drags the mask over the image, as one edit', async () => {
+      host.selected.set(['i']);
+      host.editingMask.set(true);
+      await fixture.whenStable();
+      const editor = element.querySelector('.mask-frame app-rect-selector .stage') as HTMLElement;
+      editor.getBoundingClientRect = () =>
+        ({ left: 80, top: 60, width: 320, height: 240 }) as DOMRect;
+
+      const at = (target: Element, type: string, x: number, y: number) =>
+        target.dispatchEvent(new MouseEvent(type, { bubbles: true, clientX: x, clientY: y }));
+      at(editor.querySelector('.selection')!, 'pointerdown', 120, 90);
+      at(editor, 'pointermove', 152, 114);
+      at(editor, 'pointerup', 152, 114);
+
+      // 32 × 24 px is a tenth of the image each way.
+      expect(shapes()[0].image!.mask!.rect).toEqual({ x: 10, y: 10, width: 50, height: 50 });
+      expect(shapes()[0].rect).toEqual(MASKED.shapes[0].rect);
+      expect(host.edits).toEqual([MASKED]);
+    });
+
+    it('stops editing the mask when the artboard is pressed anywhere else', async () => {
+      host.selected.set(['i']);
+      host.editingMask.set(true);
+      await fixture.whenStable();
+
+      pointer(element.querySelector('svg.artwork')!, 'pointerdown', 90, 90);
+      await fixture.whenStable();
+
+      expect(host.editingMask()).toBe(false);
+      expect(host.selected()).toEqual([]);
+    });
+
+    it('passes image files dropped on the artboard on, with where they were dropped', async () => {
+      const photo = new File(['png'], 'photo.png', { type: 'image/png' });
+      const notes = new File(['text'], 'notes.txt', { type: 'text/plain' });
+      const drag = (type: string, files: File[]) => {
+        const event = new MouseEvent(type, {
+          bubbles: true,
+          cancelable: true,
+          clientX: 400,
+          clientY: 150,
+        });
+        Object.defineProperty(event, 'dataTransfer', {
+          value: { types: ['Files'], files, dropEffect: 'none' },
+        });
+        stage().dispatchEvent(event);
+        return event;
+      };
+
+      expect(drag('dragover', [photo]).defaultPrevented).toBe(true);
+      await fixture.whenStable();
+      expect(stage().classList).toContain('dropping');
+
+      drag('drop', [notes, photo]);
+      await fixture.whenStable();
+      expect(host.drops).toEqual([{ files: [photo], at: { x: 50, y: 25 } }]);
+      expect(stage().classList).not.toContain('dropping');
+
+      host.acceptImages.set(false);
+      await fixture.whenStable();
+      expect(drag('dragover', [photo]).defaultPrevented).toBe(false);
     });
   });
 });

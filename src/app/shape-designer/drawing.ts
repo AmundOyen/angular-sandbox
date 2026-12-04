@@ -10,6 +10,7 @@ import {
   pathBounds,
   pathFromEllipse,
   pathFromRect,
+  Point,
   RATIO_PRESETS,
   RatioPreset,
   Rect,
@@ -24,32 +25,72 @@ import {
   turnRect,
 } from '../shape-core';
 
+/** What a layer is: a shape, or an image. */
+export type LayerKind = ShapeKind | 'image';
+
 /**
- * A shape on the artboard: an outline like an image mask's, and how it is painted. Positions are
- * in percent of the artboard, like a mask's in percent of its image; stroke widths and rounded
- * corner radii are in artboard pixels.
+ * The part of an image layer that shows: a rectangle, circle or free-form outline like an image
+ * mask's, in percent of the image, so it scales and moves with it. Rounded corner radii are in
+ * the image's own pixels.
+ */
+export interface ImageMask {
+  kind: ShapeKind;
+  /** The rectangle, or the box a circle fills. */
+  rect: Rect;
+  /** The outline of a free-form mask. */
+  path: FreePath;
+}
+
+/** The picture of an image layer, and the part of it that shows. */
+export interface ShapeImage {
+  /** A PNG, JPEG, GIF or WebP `data:` URL, so a drawing holds everything it shows. */
+  src: string;
+  /** Its size in pixels, which gives its aspect ratio. */
+  width: number;
+  height: number;
+  /** The part that shows, or null for all of it. */
+  mask: ImageMask | null;
+}
+
+/** An image to add to a drawing. */
+export interface ImageSource {
+  /** A PNG, JPEG, GIF or WebP `data:` URL. */
+  src: string;
+  width: number;
+  height: number;
+  /** A file name, which names the layer. */
+  name?: string;
+}
+
+/**
+ * A layer on the artboard. A shape is an outline like an image mask's and how it is painted; an
+ * image is a picture with a mask of its own. Positions are in percent of the artboard, like a
+ * mask's in percent of its image; stroke widths and rounded corner radii are in artboard pixels.
  */
 export interface Shape {
   id: string;
   /** Shown in the layers panel. */
   name: string;
-  kind: ShapeKind;
+  kind: LayerKind;
   /**
-   * The rectangle of a rectangle, or the box a circle fills. A free-form shape keeps one too, a
-   * valid one, which it becomes if it is turned into a rectangle before it has an outline.
+   * The rectangle of a rectangle, the box a circle fills, or where an image lies, all of it. A
+   * free-form shape keeps one too, a valid one, which it becomes if it is turned into a
+   * rectangle before it has an outline.
    */
   rect: Rect;
   /** The outline of a free-form shape. */
   path: FreePath;
-  /** The ratio a rectangle or circle keeps while it is resized. */
+  /** The ratio a rectangle or circle keeps while it is resized, or an image's mask. */
   ratio: RatioPreset;
   orientation: Orientation;
   /** Fill colour as `#rrggbb`, or null for none. */
   fill: string | null;
   /** Stroke colour as `#rrggbb`, or null for none. */
   stroke: string | null;
-  /** Stroke width in artboard pixels. */
+  /** Stroke width in artboard pixels. An image's stroke follows its mask. */
   strokeWidth: number;
+  /** The picture of an image layer, and only of one. */
+  image?: ShapeImage;
 }
 
 /** How a shape is painted. */
@@ -102,6 +143,14 @@ export const MAX_STROKE_WIDTH = 100;
 /** How far a duplicate is placed from its original, in artboard pixels. */
 const DUPLICATE_OFFSET = 10;
 
+/** The most of the artboard's width and height a new image takes, in percent. */
+const IMAGE_SPACE = 80;
+/** The least of the artboard's width or height a new image takes, in percent. */
+const MIN_IMAGE_SIZE = 2;
+
+/** All of an image, in percent of it. */
+const WHOLE: Rect = { x: 0, y: 0, width: 100, height: 100 };
+
 function clamp(value: number, min: number, max: number): number {
   return Math.min(Math.max(value, min), max);
 }
@@ -116,22 +165,28 @@ export function artboardSize(drawing: Drawing): Size {
   return { width: drawing.width, height: drawing.height };
 }
 
-export function kindLabel(kind: ShapeKind): string {
+export function kindLabel(kind: LayerKind): string {
+  if (kind === 'image') {
+    return 'Image';
+  }
   return SHAPE_OPTIONS.find((option) => option.id === kind)?.label ?? kind;
 }
 
-export function kindIcon(kind: ShapeKind): string {
+export function kindIcon(kind: LayerKind): string {
+  if (kind === 'image') {
+    return 'image';
+  }
   return SHAPE_OPTIONS.find((option) => option.id === kind)?.icon ?? 'category';
 }
 
 /** The number of an automatic name such as "Circle 3" for that kind, or null for other names. */
-function autoNumber(name: string, kind: ShapeKind): number | null {
+function autoNumber(name: string, kind: LayerKind): number | null {
   const match = new RegExp(`^${kindLabel(kind)} (\\d+)$`).exec(name);
   return match ? Number(match[1]) : null;
 }
 
 /** "Rectangle 1", "Rectangle 2", …: one more than the highest number of that kind so far. */
-export function nextShapeName(kind: ShapeKind, shapes: readonly Shape[]): string {
+export function nextShapeName(kind: LayerKind, shapes: readonly Shape[]): string {
   const numbers = shapes.map((shape) => autoNumber(shape.name, kind) ?? 0);
   return `${kindLabel(kind)} ${Math.max(0, ...numbers) + 1}`;
 }
@@ -155,6 +210,52 @@ export function createShape(
     path: outline.path ?? EMPTY_PATH,
     ...template,
   };
+}
+
+/**
+ * A new image layer on top of the others, named after its file. It keeps the image's size in
+ * pixels if that fits in 80% of the artboard and shrinks to fit otherwise; it is centred on
+ * `at`, in percent of the artboard, or on the artboard, and kept inside. It shows all of the
+ * image, without a stroke.
+ */
+export function createImageShape(drawing: Drawing, source: ImageSource, at?: Point): Shape {
+  const room = IMAGE_SPACE / 100;
+  let scale = Math.min(
+    1,
+    (drawing.width * room) / source.width,
+    (drawing.height * room) / source.height,
+  );
+  // A tiny image grows enough to be seen and picked up.
+  const least = MIN_IMAGE_SIZE / 100;
+  scale = Math.max(
+    scale,
+    Math.min((drawing.width * least) / source.width, (drawing.height * least) / source.height),
+  );
+  const width = Math.min(100, ((source.width * scale) / drawing.width) * 100);
+  const height = Math.min(100, ((source.height * scale) / drawing.height) * 100);
+  const center = at ?? { x: 50, y: 50 };
+  return {
+    id: createShapeId(),
+    name: imageName(source.name, drawing.shapes),
+    kind: 'image',
+    rect: moveRect({ x: center.x - width / 2, y: center.y - height / 2, width, height }, 0, 0),
+    path: EMPTY_PATH,
+    ratio: RATIO_PRESETS[0],
+    orientation: 'landscape',
+    fill: null,
+    stroke: null,
+    strokeWidth: DEFAULT_TEMPLATE.strokeWidth,
+    image: { src: source.src, width: source.width, height: source.height, mask: null },
+  };
+}
+
+/** A file name without its extension, or "Image 1", "Image 2", … without one. */
+function imageName(fileName: string | undefined, shapes: readonly Shape[]): string {
+  const name = (fileName ?? '')
+    .replace(/\.[^.]*$/, '')
+    .trim()
+    .slice(0, 60);
+  return name || nextShapeName('image', shapes);
 }
 
 /** What a new shape drawn after this one takes from it. */
@@ -339,6 +440,114 @@ export function moveShapes(
   };
 }
 
+/** An image's size in pixels. */
+export function imageSize(image: ShapeImage): Size {
+  return { width: image.width, height: image.height };
+}
+
+/**
+ * The ratio a layer's rectangle keeps while resized, as percent width / percent height for an
+ * artboard of this size: an image's own, so it never stretches, or a shape's ratio.
+ */
+export function layerRatio(shape: Shape, size: Size): number | null {
+  if (shape.image) {
+    return toPercentRatio(shape.image.width / shape.image.height, size.width / size.height);
+  }
+  return shape.kind === 'free' ? null : percentRatio(shape, size);
+}
+
+/** The ratio of an image's rectangle or circle mask, as percent width / percent height of it. */
+export function maskRatio(shape: Shape): number | null {
+  return shape.image ? percentRatio(shape, imageSize(shape.image)) : null;
+}
+
+/** Changes the mask of an image layer, such as its rectangle while it is dragged. */
+export function updateMask(drawing: Drawing, id: string, change: Partial<ImageMask>): Drawing {
+  return {
+    ...drawing,
+    shapes: drawing.shapes.map((shape) =>
+      shape.id === id && shape.image?.mask
+        ? withMask(shape, { ...shape.image.mask, ...change })
+        : shape,
+    ),
+  };
+}
+
+function withMask(shape: Shape, mask: ImageMask | null): Shape {
+  return shape.image ? { ...shape, image: { ...shape.image, mask } } : shape;
+}
+
+/**
+ * Gives an image layer a mask of a kind, or shows all of it again with null. A new mask covers
+ * as much of the image as its ratio allows, so nothing is hidden until it is edited. A mask of
+ * another kind stays where it was, like a shape turned into another kind.
+ */
+export function setImageMask(shape: Shape, kind: ShapeKind | null): Shape {
+  const image = shape.image;
+  const current = image?.mask ?? null;
+  if (!image || (current?.kind ?? null) === kind) {
+    return shape;
+  }
+  if (kind === null) {
+    return withMask(shape, null);
+  }
+  const size = imageSize(image);
+  const ratio = percentRatio(shape, size);
+  if (!current) {
+    const rect = fitToRatio(WHOLE, ratio);
+    return withMask(shape, { kind, rect, path: kind === 'free' ? pathFromRect(rect) : EMPTY_PATH });
+  }
+  if (kind === 'free') {
+    const path =
+      current.kind === 'circle' ? pathFromEllipse(current.rect) : pathFromRect(current.rect);
+    return withMask(shape, { kind, rect: current.rect, path });
+  }
+  const rect =
+    current.kind === 'free'
+      ? fitToRatio(pathBounds(current.path, size) ?? current.rect, ratio)
+      : current.rect;
+  return withMask(shape, { kind, rect, path: EMPTY_PATH });
+}
+
+/**
+ * The outline of what an image layer shows, in percent of the artboard: its mask placed on the
+ * image, or the image's rectangle without one. Rounded corners become artboard pixels.
+ */
+export function imageOutline(
+  shape: Shape,
+  size: Size,
+): { kind: ShapeKind; rect: Rect; path: FreePath } {
+  const image = shape.image;
+  const mask = image?.mask;
+  if (!image || !mask) {
+    return { kind: 'rect', rect: shape.rect, path: EMPTY_PATH };
+  }
+  const frame = shape.rect;
+  const sx = frame.width / 100;
+  const sy = frame.height / 100;
+  const pixels = (frame.width * size.width) / 100 / image.width;
+  return {
+    kind: mask.kind,
+    rect: {
+      x: frame.x + mask.rect.x * sx,
+      y: frame.y + mask.rect.y * sy,
+      width: mask.rect.width * sx,
+      height: mask.rect.height * sy,
+    },
+    path: {
+      ...mask.path,
+      nodes: mask.path.nodes.map((node) => ({
+        ...node,
+        x: frame.x + node.x * sx,
+        y: frame.y + node.y * sy,
+        handleIn: { x: node.handleIn.x * sx, y: node.handleIn.y * sy },
+        handleOut: { x: node.handleOut.x * sx, y: node.handleOut.y * sy },
+        ...(node.radius === undefined ? {} : { radius: node.radius * pixels }),
+      })),
+    },
+  };
+}
+
 /** The shape's ratio, expressed as percent width / percent height for an artboard of this size. */
 export function percentRatio(
   shape: Pick<Shape, 'ratio' | 'orientation'>,
@@ -350,9 +559,13 @@ export function percentRatio(
   );
 }
 
-/** The area the shape covers: its rectangle, or the box around a free-form shape. */
+/**
+ * The area the shape covers: its rectangle, or the box around a free-form shape. For an image,
+ * the part that shows.
+ */
 export function shapeArea(shape: Shape, size: Size): Rect | null {
-  return shape.kind === 'free' ? pathBounds(shape.path, size) : shape.rect;
+  const outline = shape.kind === 'image' ? imageOutline(shape, size) : shape;
+  return outline.kind === 'free' ? pathBounds(outline.path, size) : outline.rect;
 }
 
 /** The box around several shapes, in percent of the artboard, or null if none has an area. */
@@ -413,7 +626,8 @@ export function convertShape(
   size: Size,
   others: readonly Shape[],
 ): Shape {
-  if (kind === shape.kind) {
+  // An image's outline is its mask: see setImageMask.
+  if (kind === shape.kind || shape.kind === 'image') {
     return shape;
   }
   const name =
@@ -429,9 +643,18 @@ export function convertShape(
   return { ...shape, kind, name };
 }
 
-/** Sets the ratio of a rectangle or circle, shrinking it around its centre to match. */
+/**
+ * Sets the ratio of a rectangle or circle, shrinking it around its centre to match. For an image,
+ * it is its mask's.
+ */
 export function setShapeRatio(shape: Shape, ratio: RatioPreset, size: Size): Shape {
   const next = { ...shape, ratio };
+  if (next.image) {
+    const mask = next.image.mask;
+    return mask && mask.kind !== 'free'
+      ? withMask(next, { ...mask, rect: fitToRatio(mask.rect, maskRatio(next)) })
+      : next;
+  }
   return { ...next, rect: fitToRatio(shape.rect, percentRatio(next, size)) };
 }
 
@@ -441,6 +664,14 @@ export function setShapeRatio(shape: Shape, ratio: RatioPreset, size: Size): Sha
  */
 export function setShapeOrientation(shape: Shape, orientation: Orientation, size: Size): Shape {
   const next = { ...shape, orientation };
+  if (next.image) {
+    const mask = next.image.mask;
+    if (!mask || mask.kind === 'free') {
+      return next;
+    }
+    const turned = turnRect(mask.rect, next.image.width / next.image.height);
+    return withMask(next, { ...mask, rect: fitToRatio(turned, maskRatio(next)) });
+  }
   const turned = turnRect(shape.rect, size.width / size.height);
   return { ...next, rect: fitToRatio(turned, percentRatio(next, size)) };
 }
@@ -517,12 +748,25 @@ export interface ShapePaint {
   strokeWidth: number;
 }
 
-/** What to draw for a shape, in artboard pixels, for a `viewBox` the artboard's size. */
-export type ShapeGraphic = { id: string; paint: ShapePaint } & (
+/** An outline in artboard pixels: a shape's, or what an image shows. */
+export type OutlineGraphic =
   | { element: 'rect'; x: number; y: number; width: number; height: number }
   | { element: 'ellipse'; cx: number; cy: number; rx: number; ry: number }
-  | { element: 'path'; d: string }
-);
+  | { element: 'path'; d: string };
+
+/** An image in artboard pixels, cut to an outline, which its stroke follows. */
+export interface ImageGraphic {
+  element: 'image';
+  href: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  clip: OutlineGraphic;
+}
+
+/** What to draw for a shape, in artboard pixels, for a `viewBox` the artboard's size. */
+export type ShapeGraphic = { id: string; paint: ShapePaint } & (OutlineGraphic | ImageGraphic);
 
 /** How to draw a shape, or null while it has nothing to draw, like a single node. */
 export function shapeGraphic(shape: Shape, size: Size): ShapeGraphic | null {
@@ -531,14 +775,43 @@ export function shapeGraphic(shape: Shape, size: Size): ShapeGraphic | null {
     stroke: shape.stroke ?? 'none',
     strokeWidth: shape.strokeWidth,
   };
+  if (shape.kind === 'image') {
+    const outline = imageOutline(shape, size);
+    const clip = outlineGraphic(outline.kind, outline.rect, outline.path, size);
+    if (!shape.image || !clip) {
+      return null;
+    }
+    const sx = size.width / 100;
+    const sy = size.height / 100;
+    return {
+      id: shape.id,
+      paint: { ...paint, fill: 'none' },
+      element: 'image',
+      href: shape.image.src,
+      x: fmt(shape.rect.x * sx),
+      y: fmt(shape.rect.y * sy),
+      width: fmt(shape.rect.width * sx),
+      height: fmt(shape.rect.height * sy),
+      clip,
+    };
+  }
+  const outline = outlineGraphic(shape.kind, shape.rect, shape.path, size);
+  return outline && { id: shape.id, paint, ...outline };
+}
+
+/** A rectangle, ellipse or free-form outline in artboard pixels, or null with too few nodes. */
+function outlineGraphic(
+  kind: ShapeKind,
+  rect: Rect,
+  path: FreePath,
+  size: Size,
+): OutlineGraphic | null {
   const sx = size.width / 100;
   const sy = size.height / 100;
-  const { x, y, width, height } = shape.rect;
-  switch (shape.kind) {
+  const { x, y, width, height } = rect;
+  switch (kind) {
     case 'rect':
       return {
-        id: shape.id,
-        paint,
         element: 'rect',
         x: fmt(x * sx),
         y: fmt(y * sy),
@@ -547,8 +820,6 @@ export function shapeGraphic(shape: Shape, size: Size): ShapeGraphic | null {
       };
     case 'circle':
       return {
-        id: shape.id,
-        paint,
         element: 'ellipse',
         cx: fmt((x + width / 2) * sx),
         cy: fmt((y + height / 2) * sy),
@@ -556,28 +827,24 @@ export function shapeGraphic(shape: Shape, size: Size): ShapeGraphic | null {
         ry: fmt((height / 2) * sy),
       };
     case 'free':
-      if (shape.path.nodes.length < 2) {
+      if (path.nodes.length < 2) {
         return null;
       }
-      return {
-        id: shape.id,
-        paint,
-        element: 'path',
-        d: svgPathData(shape.path, shape.path.closed, size, 'pixels'),
-      };
+      return { element: 'path', d: svgPathData(path, path.closed, size, 'pixels') };
   }
 }
 
 /** The box around everything a shape paints, its stroke included, in percent of the artboard. */
 function paintedArea(shape: Shape, size: Size): Rect | null {
+  const outline = shape.kind === 'image' ? imageOutline(shape, size) : shape;
   let area: Rect | null;
-  if (shape.kind !== 'free') {
-    area = shape.rect;
+  if (outline.kind !== 'free') {
+    area = outline.rect;
   } else {
-    area = isUsable(shape.path) ? pathBounds(shape.path, size) : null;
+    area = isUsable(outline.path) ? pathBounds(outline.path, size) : null;
     // Lines and other open shapes: the nodes and handles, which every curve stays within.
-    if (!area && shape.path.nodes.length >= 2) {
-      const points = shape.path.nodes.flatMap((n) => [
+    if (!area && outline.path.nodes.length >= 2) {
+      const points = outline.path.nodes.flatMap((n) => [
         n,
         { x: n.x + n.handleIn.x, y: n.y + n.handleIn.y },
         { x: n.x + n.handleOut.x, y: n.y + n.handleOut.y },
@@ -649,16 +916,31 @@ function paintAttributes(paint: ShapePaint): string {
   return attrs.join(' ');
 }
 
-function graphicElement(graphic: ShapeGraphic): string {
-  const paint = paintAttributes(graphic.paint);
-  switch (graphic.element) {
+function outlineElement(outline: OutlineGraphic, attributes: string): string {
+  const rest = attributes ? ` ${attributes}` : '';
+  switch (outline.element) {
     case 'rect':
-      return `<rect x="${graphic.x}" y="${graphic.y}" width="${graphic.width}" height="${graphic.height}" ${paint}/>`;
+      return `<rect x="${outline.x}" y="${outline.y}" width="${outline.width}" height="${outline.height}"${rest}/>`;
     case 'ellipse':
-      return `<ellipse cx="${graphic.cx}" cy="${graphic.cy}" rx="${graphic.rx}" ry="${graphic.ry}" ${paint}/>`;
+      return `<ellipse cx="${outline.cx}" cy="${outline.cy}" rx="${outline.rx}" ry="${outline.ry}"${rest}/>`;
     case 'path':
-      return `<path d="${graphic.d}" ${paint}/>`;
+      return `<path d="${outline.d}"${rest}/>`;
   }
+}
+
+/** The elements that draw a shape; an image is cut out with a clip path called `clipId`. */
+function graphicElements(graphic: ShapeGraphic, clipId: string): string[] {
+  if (graphic.element !== 'image') {
+    return [outlineElement(graphic, paintAttributes(graphic.paint))];
+  }
+  const lines = [
+    `<clipPath id="${clipId}">${outlineElement(graphic.clip, '')}</clipPath>`,
+    `<image href="${escapeAttribute(graphic.href)}" x="${graphic.x}" y="${graphic.y}" width="${graphic.width}" height="${graphic.height}" preserveAspectRatio="none" clip-path="url(#${clipId})"/>`,
+  ];
+  if (graphic.paint.stroke !== 'none') {
+    lines.push(outlineElement(graphic.clip, paintAttributes(graphic.paint)));
+  }
+  return lines;
 }
 
 /**
@@ -683,12 +965,12 @@ export function drawingToSvg(drawing: Drawing, fit: DrawingFit = 'canvas', title
       `  <rect x="${box.x}" y="${box.y}" width="${box.width}" height="${box.height}" fill="${drawing.background}"/>`,
     );
   }
-  for (const shape of drawing.shapes) {
+  drawing.shapes.forEach((shape, i) => {
     const graphic = shapeGraphic(shape, size);
     if (graphic) {
-      lines.push(`  ${graphicElement(graphic)}`);
+      lines.push(...graphicElements(graphic, `clip-${i + 1}`).map((line) => `  ${line}`));
     }
-  }
+  });
   lines.push('</svg>');
   return lines.join('\n') + '\n';
 }

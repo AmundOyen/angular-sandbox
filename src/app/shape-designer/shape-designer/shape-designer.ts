@@ -1,4 +1,14 @@
-import { Component, computed, model, signal } from '@angular/core';
+import {
+  Component,
+  computed,
+  ElementRef,
+  inject,
+  input,
+  model,
+  output,
+  signal,
+  viewChild,
+} from '@angular/core';
 import { MatButtonModule } from '@angular/material/button';
 import { MatButtonToggleModule } from '@angular/material/button-toggle';
 import { MatIconModule } from '@angular/material/icon';
@@ -11,6 +21,7 @@ import {
   NodeToolbar,
   Orientation,
   ORIENTATION_OPTIONS,
+  Point,
   RATIO_PRESETS,
   SHAPE_OPTIONS,
   ShapeKind,
@@ -18,10 +29,12 @@ import {
 } from '../../shape-core';
 import { ColorField } from '../color-field/color-field';
 import {
+  addShape,
   Arrange,
   arrangeShapes,
   artboardSize,
   convertShape,
+  createImageShape,
   DEFAULT_TEMPLATE,
   Drawing,
   DrawingHistory,
@@ -29,6 +42,7 @@ import {
   EMPTY_DRAWING,
   EMPTY_HISTORY,
   findShape,
+  ImageSource,
   kindLabel,
   MAX_ARTBOARD_SIZE,
   MAX_STROKE_WIDTH,
@@ -38,15 +52,18 @@ import {
   removeShapes,
   resizeArtboard,
   selectionBounds,
+  setImageMask,
   setShapeOrientation,
   setShapeRatio,
   Shape,
   ShapeStyle,
   ShapeTemplate,
   templateOf,
+  updateMask,
   updateShape,
   updateShapes,
 } from '../drawing';
+import { ImageReader } from '../image-reader';
 import { ShapeCanvas, ShapeTool } from '../shape-canvas/shape-canvas';
 import { ShapeLayers } from '../shape-layers/shape-layers';
 
@@ -68,6 +85,11 @@ const TOOLS: ToolOption[] = [
   { id: 'free', label: 'Free form', icon: 'polyline', key: 'P' },
 ];
 
+/** The shape selected last that isn't an image, whose paint and ratio a new shape takes. */
+function lastShape(shapes: readonly Shape[]): Shape | undefined {
+  return [...shapes].reverse().find((shape) => shape.kind !== 'image');
+}
+
 /** Whether keys typed into this element are text, which shortcuts must leave alone. */
 function isTextField(target: EventTarget | null): boolean {
   return (
@@ -81,6 +103,10 @@ function isTextField(target: EventTarget | null): boolean {
  * of an image mask, each with a fill, a stroke and a stroke width, stacked in layers that can be
  * reordered. Every change can be undone. Bind `drawing` (and `history`, to keep undo across
  * instances) two-way.
+ *
+ * With `images`, pictures can be added too, from a button, the I key or by dropping files on
+ * the artboard. An image layer is resized at its own aspect ratio and can be masked with a
+ * rectangle, circle or free-form outline, edited over the image like an image mask.
  */
 @Component({
   selector: 'shape-designer',
@@ -107,8 +133,18 @@ export class ShapeDesigner {
   readonly snap = model(true);
   /** The ids of the selected shapes, the one selected last at the end. */
   readonly selected = model<readonly string[]>([]);
+  /** Whether images can be added as layers. Images already in the drawing are always shown. */
+  readonly images = input(false);
+
+  /** An image file couldn't be read, with a message to show. */
+  readonly imageError = output<string>();
 
   readonly tool = signal<ShapeTool>('select');
+  /** Whether the selected image's mask is being edited, rather than the image. */
+  readonly editingMask = signal(false);
+
+  private readonly imageReader = inject(ImageReader);
+  private readonly imageInput = viewChild<ElementRef<HTMLInputElement>>('imageInput');
 
   protected readonly tools = TOOLS;
   protected readonly shapeOptions = SHAPE_OPTIONS;
@@ -132,7 +168,19 @@ export class ShapeDesigner {
     const shapes = this.selectedShapes();
     return shapes.length === 1 ? shapes[0] : undefined;
   });
-  protected readonly free = computed(() => this.selectedShape()?.kind === 'free');
+  /** The image layer selected, if it is the only shape selected. */
+  protected readonly selectedImage = computed(() => this.selectedShape()?.image);
+
+  /** The free-form outline being edited: a free-form shape's, or an image's mask's. */
+  private readonly editedPath = computed(() => {
+    const shape = this.selectedShape();
+    if (shape?.kind === 'free') {
+      return shape.path;
+    }
+    const mask = shape?.image?.mask;
+    return this.editingMask() && mask?.kind === 'free' ? mask.path : null;
+  });
+  protected readonly free = computed(() => this.editedPath() !== null);
 
   /** How the selected shapes are painted: each value, and whether they differ in it. */
   protected readonly paint = computed(() => {
@@ -153,10 +201,13 @@ export class ShapeDesigner {
     };
   });
 
-  /** The selected free-form shape's path, for the node toolbar, which is always there. */
-  protected readonly freePath = computed(() => {
-    const shape = this.selectedShape();
-    return shape?.kind === 'free' ? shape.path : EMPTY_PATH;
+  /** The free-form outline being edited, for the node toolbar, which is always there. */
+  protected readonly freePath = computed(() => this.editedPath() ?? EMPTY_PATH);
+
+  /** The size of what the free-form outline is in percent of: the artboard, or an image. */
+  protected readonly freePathSize = computed(() => {
+    const image = this.selectedImage();
+    return image ? { width: image.width, height: image.height } : this.size();
   });
 
   /** The free-form node selected in the editor, if any. */
@@ -168,17 +219,23 @@ export class ShapeDesigner {
     return this.free() && index !== null && index < this.freePath().nodes.length;
   });
 
+  /** Whether the selected shape keeps a ratio: a rectangle's, a circle's, or an image's mask's. */
+  protected readonly hasRatio = computed(() => {
+    const shape = this.selectedShape();
+    const kind = shape?.image ? shape.image.mask?.kind : shape?.kind;
+    return kind === 'rect' || kind === 'circle';
+  });
+
   /** Free-form and 1:1 look the same either way round, so only other ratios can be turned. */
   protected readonly orientable = computed(() => {
     const shape = this.selectedShape();
-    return !!shape && shape.kind !== 'free' && hasOrientation(shape.ratio.value);
+    return !!shape && this.hasRatio() && hasOrientation(shape.ratio.value);
   });
 
-  /** The style and ratio of the shape selected last, which a new shape takes. */
+  /** The style and ratio of the shape selected last, which a new shape takes; images have none. */
   private readonly lastTemplate = signal<ShapeTemplate>(DEFAULT_TEMPLATE);
   protected readonly template = computed(() => {
-    const shapes = this.selectedShapes();
-    const last = shapes[shapes.length - 1];
+    const last = lastShape(this.selectedShapes());
     return last ? templateOf(last) : this.lastTemplate();
   });
 
@@ -187,7 +244,11 @@ export class ShapeDesigner {
   /** The area the selected shapes cover in artboard pixels, for the readout under the artboard. */
   protected readonly pixels = computed(() => {
     const size = this.size();
-    const rect = selectionBounds(this.drawing(), this.selected());
+    // An image's own size, which is what resizing it changes, rather than what its mask shows.
+    const rect =
+      this.selectedImage() && !this.editingMask()
+        ? this.selectedShape()!.rect
+        : selectionBounds(this.drawing(), this.selected());
     if (!rect) {
       return null;
     }
@@ -213,7 +274,17 @@ export class ShapeDesigner {
       return 'Drag a selected shape to move them all. Shift-click a shape to add or remove it; fill and stroke changes apply to all.';
     }
     if (!shape) {
-      return 'Pick a shape tool to draw, or click a shape to select it. Shift-click or drag on the artboard to select several.';
+      return this.images()
+        ? 'Pick a tool to draw or add an image, or click a shape to select it. Shift-click or drag on the artboard to select several.'
+        : 'Pick a shape tool to draw, or click a shape to select it. Shift-click or drag on the artboard to select several.';
+    }
+    if (shape.image && this.editingMask()) {
+      return shape.image.mask?.kind === 'free'
+        ? 'Drag the nodes and handles to choose what shows, and right-click for more. Press Escape when done.'
+        : 'Drag the mask or its handles to choose what shows of the image. Press Escape when done.';
+    }
+    if (shape.image) {
+      return 'Drag the image to move it or a corner to resize it. Double-click it to choose the part that shows.';
     }
     if (shape.kind === 'free' && !shape.path.closed) {
       return 'Click to add nodes and drag while clicking to curve them; click the first node or press Enter to close the shape.';
@@ -238,10 +309,11 @@ export class ShapeDesigner {
    */
   setSelection(ids: readonly string[]): void {
     const current = this.selectedShapes();
-    const last = current[current.length - 1];
+    const last = lastShape(current);
     if (last && ids[ids.length - 1] !== last.id) {
       this.lastTemplate.set(templateOf(last));
     }
+    this.editingMask.set(false);
     for (const shape of current) {
       if (!ids.includes(shape.id) && shape.kind === 'free' && shape.path.nodes.length < 2) {
         this.discard(shape.id);
@@ -262,6 +334,61 @@ export class ShapeDesigner {
       this.setSelection([]);
     }
     this.tool.set(tool);
+  }
+
+  /**
+   * Adds an image as a layer on top, centred on a point in percent of the artboard or on the
+   * artboard, and selects it. Returns its id.
+   */
+  addImage(source: ImageSource, at?: Point): string {
+    const shape = createImageShape(this.drawing(), source, at);
+    this.tool.set('select');
+    this.edit(addShape(this.drawing(), shape));
+    this.setSelection([shape.id]);
+    return shape.id;
+  }
+
+  /** Reads image files and adds each as a layer; `imageError` tells of any that can't be read. */
+  async addImageFiles(files: readonly File[], at?: Point): Promise<void> {
+    for (const file of files) {
+      try {
+        this.addImage(await this.imageReader.read(file), at);
+      } catch {
+        this.imageError.emit(`Could not read ${file.name} as an image.`);
+      }
+    }
+  }
+
+  /** Opens the file picker for adding images. */
+  pickImages(): void {
+    this.imageInput()?.nativeElement.click();
+  }
+
+  /**
+   * Masks the selected image with a rectangle, circle or free-form outline and starts editing
+   * the mask, or shows all of the image again with null.
+   */
+  setMask(kind: ShapeKind | null): void {
+    const shape = this.selectedShape();
+    if (!shape?.image) {
+      return;
+    }
+    this.selectedNode.set(null);
+    this.replaceShape(setImageMask(shape, kind));
+    this.editingMask.set(kind !== null);
+  }
+
+  /** Starts editing the selected image's mask, giving it one first if it has none, or stops. */
+  editMask(editing = true): void {
+    const image = this.selectedImage();
+    if (!editing || !image) {
+      this.editingMask.set(false);
+    } else if (!image.mask) {
+      this.setMask('rect');
+    } else {
+      this.selectedNode.set(null);
+      this.editingMask.set(true);
+    }
   }
 
   /** Turns the selected shape into another kind, keeping where it is. */
@@ -399,18 +526,32 @@ export class ShapeDesigner {
   }
 
   protected setPath(path: FreePath): void {
-    const id = this.selectedShape()?.id;
-    if (id) {
-      this.drawing.update((d) => updateShape(d, id, { path }));
+    const shape = this.selectedShape();
+    if (shape && this.free()) {
+      this.drawing.update((d) =>
+        shape.image ? updateMask(d, shape.id, { path }) : updateShape(d, shape.id, { path }),
+      );
     }
   }
 
   /** The node toolbar reports the path as it was before an edit; the drawing before it follows. */
   protected recordPathEdit(before: FreePath): void {
-    const id = this.selectedShape()?.id;
-    if (id) {
-      this.record(updateShape(this.drawing(), id, { path: before }));
+    const shape = this.selectedShape();
+    if (shape && this.free()) {
+      const d = this.drawing();
+      this.record(
+        shape.image
+          ? updateMask(d, shape.id, { path: before })
+          : updateShape(d, shape.id, { path: before }),
+      );
     }
+  }
+
+  protected onImagesPicked(field: HTMLInputElement): void {
+    const files = [...(field.files ?? [])];
+    // Picking the same file again should still add it.
+    field.value = '';
+    void this.addImageFiles(files);
   }
 
   protected onKeydown(event: KeyboardEvent): void {
@@ -461,8 +602,15 @@ export class ShapeDesigner {
     if (key === 'escape') {
       return () => {
         this.tool.set('select');
-        this.setSelection([]);
+        if (this.editingMask()) {
+          this.editingMask.set(false);
+        } else {
+          this.setSelection([]);
+        }
       };
+    }
+    if (key === 'i' && this.images()) {
+      return () => this.pickImages();
     }
     const tool = TOOLS.find((t) => t.key.toLowerCase() === key);
     return tool ? () => this.setTool(tool.id) : null;
@@ -511,7 +659,7 @@ export class ShapeDesigner {
     }
   }
 
-  /** After an undo or redo, selected shapes may no longer be there. */
+  /** After an undo or redo, selected shapes, or the mask being edited, may no longer be there. */
   private dropMissingSelection(): void {
     const drawing = this.drawing();
     const ids = this.selected();
@@ -519,6 +667,9 @@ export class ShapeDesigner {
     if (kept.length !== ids.length) {
       this.selected.set(kept);
       this.selectedNode.set(null);
+    }
+    if (!this.selectedImage()?.mask) {
+      this.editingMask.set(false);
     }
   }
 }
