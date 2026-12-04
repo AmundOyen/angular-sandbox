@@ -48,13 +48,21 @@ export class ImageMask {
 
   protected readonly free = computed(() => this.store.shape() === 'free');
 
+  /** The image's size in pixels, which rounded corners need to stay circular. */
+  protected readonly imageSize = computed(() => {
+    const image = this.store.image();
+    return image ? { width: image.width, height: image.height } : { width: 100, height: 100 };
+  });
+
   /** The area the mask covers: the rectangle, or the box around the free-form shape. */
   protected readonly area = computed(() =>
-    this.free() ? pathBounds(this.store.path()) : this.store.rect(),
+    this.free() ? pathBounds(this.store.path(), this.imageSize()) : this.store.rect(),
   );
 
   protected readonly clipPath = computed(() =>
-    this.free() ? cssShape(this.store.path()) : clipPath(this.store.rect(), this.store.shape()),
+    this.free()
+      ? cssShape(this.store.path(), undefined, this.imageSize())
+      : clipPath(this.store.rect(), this.store.shape()),
   );
 
   protected readonly crop = computed(() => {
@@ -66,7 +74,7 @@ export class ImageMask {
     return {
       ...cropStyles(area, image.width, image.height),
       // A free-form shape is cut out of its bounding box after scaling it to fill the frame.
-      clipPath: this.free() ? cssShape(this.store.path(), area) : null,
+      clipPath: this.free() ? cssShape(this.store.path(), area, this.imageSize()) : null,
     };
   });
 

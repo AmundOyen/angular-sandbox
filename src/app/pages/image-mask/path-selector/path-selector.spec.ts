@@ -206,6 +206,37 @@ describe('PathSelector', () => {
       expect(host.path().nodes[0].smooth).toBe(false);
     });
 
+    it('makes a node rounded and sets its radius with a slider, as one undo step', async () => {
+      item(await openMenu(node(1), 50, 10), 'Make rounded').click();
+      // A quarter of the 40 % sides, measured as pixels on the default 100 × 100 size.
+      expect(host.path().nodes[1]).toMatchObject({ smooth: false, radius: 10 });
+      await fixture.whenStable();
+      expect(node(1).classList).toContain('rounded');
+      expect(node(1).getAttribute('aria-label')).toContain('rounded, radius 10 px');
+      const editsBefore = host.edits.length;
+
+      const items = await openMenu(node(1), 50, 10);
+      expect(item(items, 'Make sharp')).toBeTruthy();
+      expect(item(items, 'Make smooth')).toBeTruthy();
+      expect(item(items, 'Make rounded')).toBeUndefined();
+      const slider = document.querySelector('.radius input[type="range"]') as HTMLInputElement;
+      for (const value of ['15', '20']) {
+        slider.value = value;
+        slider.dispatchEvent(new Event('input'));
+      }
+      slider.dispatchEvent(new Event('change'));
+      expect(host.path().nodes[1].radius).toBe(20);
+      expect(host.edits.length).toBe(editsBefore + 1);
+      expect(host.edits[host.edits.length - 1].nodes[1].radius).toBe(10);
+    });
+
+    it('makes a rounded node sharp again', async () => {
+      item(await openMenu(node(1), 50, 10), 'Make rounded').click();
+      await fixture.whenStable();
+      item(await openMenu(node(1), 50, 10), 'Make sharp').click();
+      expect(host.path().nodes[1]).toMatchObject({ smooth: false, radius: 0 });
+    });
+
     it('deletes a node, but not below three', async () => {
       item(await openMenu(node(3), 10, 50), 'Delete node').click();
       expect(host.path().nodes).toHaveLength(3);

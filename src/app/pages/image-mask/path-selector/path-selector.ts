@@ -11,6 +11,7 @@ import {
 import { MatDividerModule } from '@angular/material/divider';
 import { MatIconModule } from '@angular/material/icon';
 import { MatMenuModule } from '@angular/material/menu';
+import { MatSliderModule } from '@angular/material/slider';
 import {
   addNode,
   canDeleteNode,
@@ -28,6 +29,11 @@ import {
   segments,
   setMirrored,
   setSmooth,
+  setRadius,
+  defaultRadius,
+  nodeType,
+  NodeType,
+  Size,
   snapPoint,
   SnapTargets,
   snapTargets,
@@ -62,13 +68,13 @@ const BIG_STEP = 10;
  * While drawing, each click adds a node and dragging while placing one pulls out curve handles.
  * Clicking the first node, double-clicking or pressing Enter closes the shape. Once closed,
  * nodes and handles can be dragged, the shape can be moved by dragging inside it, and the
- * context menu turns nodes sharp or smooth, mirrors handles, adds nodes on lines and deletes
+ * context menu turns nodes sharp, smooth or rounded, sets a rounded corner's radius, mirrors handles, adds nodes on lines and deletes
  * nodes. Dragged points snap to the image's edges and centre and to other nodes unless snapping
  * is off or Alt is held.
  */
 @Component({
   selector: 'app-path-selector',
-  imports: [MatDividerModule, MatIconModule, MatMenuModule],
+  imports: [MatDividerModule, MatIconModule, MatMenuModule, MatSliderModule],
   templateUrl: './path-selector.html',
   styleUrl: './path-selector.scss',
 })
@@ -76,6 +82,8 @@ export class PathSelector {
   readonly src = input.required<string>();
   readonly alt = input('');
   readonly path = model.required<FreePath>();
+  /** The image's size in pixels, so rounded corners are circular however the image is shaped. */
+  readonly imageSize = input<Size>({ width: 100, height: 100 });
   readonly snap = input(true);
   readonly canUndo = input(false);
   readonly canRedo = input(false);
@@ -86,6 +94,7 @@ export class PathSelector {
   readonly redo = output<void>();
 
   protected readonly minNodes = MIN_NODES;
+  protected readonly nodeType = nodeType;
   protected readonly sides: HandleSide[] = ['in', 'out'];
   protected readonly selected = signal<number | null>(null);
   protected readonly menuTarget = signal<MenuTarget>({ kind: 'empty' });
@@ -100,7 +109,9 @@ export class PathSelector {
   protected readonly canClose = computed(() => this.drawing() && isUsable(this.path()));
   protected readonly canDelete = computed(() => canDeleteNode(this.path()));
 
-  protected readonly outline = computed(() => svgPathData(this.path()));
+  protected readonly outline = computed(() =>
+    svgPathData(this.path(), this.path().closed, this.imageSize()),
+  );
   protected readonly shade = computed(() =>
     this.path().closed ? `M0 0H100V100H0Z ${this.outline()}` : '',
   );
@@ -118,7 +129,10 @@ export class PathSelector {
       node,
       in: { x: node.x + node.handleIn.x, y: node.y + node.handleIn.y },
       out: { x: node.x + node.handleOut.x, y: node.y + node.handleOut.y },
-      label: `Node ${index + 1} of ${this.path().nodes.length}, ${node.smooth ? 'smooth' : 'sharp'}`,
+      type: nodeType(node),
+      label: `Node ${index + 1} of ${this.path().nodes.length}, ${
+        nodeType(node) === 'rounded' ? `rounded, radius ${node.radius} px` : nodeType(node)
+      }`,
     })),
   );
 
@@ -345,8 +359,48 @@ export class PathSelector {
     this.edit(closePath(this.path()));
   }
 
-  protected setSmooth(index: number, smooth: boolean): void {
-    this.edit(setSmooth(this.path(), index, smooth));
+  /** The largest radius the slider offers: half the image's shorter side. */
+  protected readonly maxRadius = computed(() => {
+    const { width, height } = this.imageSize();
+    return Math.max(1, Math.round(Math.min(width, height) / 2));
+  });
+
+  protected setType(index: number, type: NodeType): void {
+    const path = this.path();
+    switch (type) {
+      case 'smooth':
+        this.edit(setSmooth(path, index, true));
+        break;
+      case 'sharp':
+        this.edit(setRadius(setSmooth(path, index, false), index, 0));
+        break;
+      case 'rounded':
+        this.edit(setRadius(path, index, defaultRadius(path, index, this.imageSize())));
+        break;
+    }
+  }
+
+  /** The path before the radius slider started moving, so the whole slide is one undo step. */
+  private radiusBefore: FreePath | null = null;
+
+  protected previewRadius(index: number, value: number): void {
+    this.radiusBefore ??= this.path();
+    this.path.set(setRadius(this.path(), index, Math.max(1, value)));
+  }
+
+  protected commitRadius(): void {
+    const before = this.radiusBefore;
+    this.radiusBefore = null;
+    if (before && before !== this.path()) {
+      this.edited.emit(before);
+    }
+  }
+
+  /** Lets arrow keys move the slider instead of the menu's focus; Escape and Tab still close it. */
+  protected onRadiusKeydown(event: KeyboardEvent): void {
+    if (event.key !== 'Escape' && event.key !== 'Tab') {
+      event.stopPropagation();
+    }
   }
 
   protected setMirrored(index: number, mirrored: boolean): void {

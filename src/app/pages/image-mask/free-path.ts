@@ -3,8 +3,9 @@ import { cropStyles, MaskMode, MaskRect, Point } from './mask';
 /**
  * A corner of a free-form shape, in percent of the image's width and height (0–100).
  *
- * Sharp nodes join straight lines or curves at an angle and have no handles. Smooth nodes have
- * two handles that shape the curves on either side of them. Mirrored handles always point in
+ * Sharp nodes join straight lines or curves at an angle and have no handles. Rounded nodes are
+ * sharp nodes with a radius: the corner is cut off with a circular arc. Smooth nodes have two
+ * handles that shape the curves on either side of them. Mirrored handles always point in
  * opposite directions with the same length; otherwise each handle moves on its own.
  */
 export interface PathNode {
@@ -12,6 +13,8 @@ export interface PathNode {
   y: number;
   smooth: boolean;
   mirrored: boolean;
+  /** Radius of a rounded corner in image pixels. Only for nodes that aren't smooth; 0 is sharp. */
+  radius?: number;
   /** Offset from the node of the handle for the curve to the previous node. Zero when sharp. */
   handleIn: Point;
   /** Offset from the node of the handle for the curve to the next node. Zero when sharp. */
@@ -25,6 +28,17 @@ export interface FreePath {
 }
 
 export type HandleSide = 'in' | 'out';
+
+export type NodeType = 'sharp' | 'smooth' | 'rounded';
+
+/** The image's size in pixels, which a radius needs to be round in percent coordinates. */
+export interface Size {
+  width: number;
+  height: number;
+}
+
+/** Treats percent as pixels, for when the image size doesn't matter. */
+const PERCENT: Size = { width: 100, height: 100 };
 
 /** One cubic Bézier between two neighbouring nodes. A straight line has its controls on its ends. */
 export interface Segment {
@@ -139,6 +153,10 @@ export function pathFromEllipse(rect: MaskRect): FreePath {
   };
 }
 
+export function nodeType(node: PathNode): NodeType {
+  return node.smooth ? 'smooth' : (node.radius ?? 0) > 0 ? 'rounded' : 'sharp';
+}
+
 /** Whether the path encloses an area that can be used as a mask. */
 export function isUsable(path: FreePath): boolean {
   return path.nodes.length >= MIN_NODES;
@@ -174,24 +192,132 @@ export function segments(path: FreePath, close = path.closed): Segment[] {
   return result;
 }
 
+/** The rounded part of a corner: an arc from where it leaves one line to where it joins the next. */
+interface Corner {
+  arc: Segment;
+}
+
+function toPixels(p: Point, size: Size): Point {
+  return { x: (p.x * size.width) / 100, y: (p.y * size.height) / 100 };
+}
+
+function toPercent(p: Point, size: Size): Point {
+  return { x: (p.x / size.width) * 100, y: (p.y / size.height) * 100 };
+}
+
+/** The first point in a list that isn't on top of `from`, to find which way a curve leaves it. */
+function awayFrom(from: Point, candidates: Point[]): Point | null {
+  return candidates.find((c) => length(sub(c, from)) > 1e-9) ?? null;
+}
+
+/**
+ * The arc that rounds a node, worked out in pixels so it is circular. The radius shrinks if the
+ * arc would reach past halfway along either neighbouring segment, which leaves room for a
+ * rounded corner at the other end. Returns null for corners that can't be rounded: straight
+ * through, folded back, or at the open end of a path.
+ */
+function corner(
+  node: PathNode,
+  before: Segment | undefined,
+  after: Segment | undefined,
+  size: Size,
+): Corner | null {
+  const radius = node.smooth ? 0 : (node.radius ?? 0);
+  if (radius <= 0 || !before || !after) {
+    return null;
+  }
+  const p = toPixels(node, size);
+  const prev = awayFrom(node, [before.c2, before.c1, before.from]);
+  const next = awayFrom(node, [after.c1, after.c2, after.to]);
+  if (!prev || !next) {
+    return null;
+  }
+  const u0 = sub(toPixels(prev, size), p);
+  const v0 = sub(toPixels(next, size), p);
+  const u = scale(u0, 1 / length(u0));
+  const v = scale(v0, 1 / length(v0));
+  // The angle between the two lines at the corner.
+  const angle = Math.acos(clamp(u.x * v.x + u.y * v.y, -1, 1));
+  if (angle < 1e-3 || angle > Math.PI - 1e-3) {
+    return null;
+  }
+  const chordBefore = length(sub(toPixels(before.from, size), p));
+  const chordAfter = length(sub(toPixels(after.to, size), p));
+  const tan = Math.tan(angle / 2);
+  const reach = Math.min(radius / tan, chordBefore / 2, chordAfter / 2);
+  const r = reach * tan;
+  // A cubic Bézier approximating a circular arc of the corner's sweep.
+  const handle = (4 / 3) * Math.tan((Math.PI - angle) / 4) * r;
+  const t1 = add(p, scale(u, reach));
+  const t2 = add(p, scale(v, reach));
+  return {
+    arc: {
+      from: toPercent(t1, size),
+      c1: toPercent(add(t1, scale(u, -handle)), size),
+      c2: toPercent(add(t2, scale(v, -handle)), size),
+      to: toPercent(t2, size),
+      curved: true,
+    },
+  };
+}
+
+/**
+ * The outline as drawn: the segments between nodes, cut short at rounded nodes, with an arc
+ * around each rounded corner. Starts at `start` and runs through `parts` in order.
+ */
+export function outline(
+  path: FreePath,
+  close = path.closed,
+  size: Size = PERCENT,
+): { start: Point; parts: Segment[] } {
+  const { nodes } = path;
+  const raw = segments(path, close);
+  const looped = close && nodes.length > 2;
+  const corners = nodes.map((node, i) =>
+    corner(node, looped ? raw[(i - 1 + nodes.length) % nodes.length] : raw[i - 1], raw[i], size),
+  );
+  const parts: Segment[] = [];
+  raw.forEach((s, i) => {
+    const a = corners[i];
+    const bIndex = (i + 1) % nodes.length;
+    const b = corners[bIndex];
+    const from = a ? a.arc.to : s.from;
+    const to = b ? b.arc.from : s.to;
+    // Controls move with the ends they belong to, so trimmed curves keep their direction.
+    parts.push({
+      from,
+      c1: add(s.c1, sub(from, s.from)),
+      c2: add(s.c2, sub(to, s.to)),
+      to,
+      curved: s.curved,
+    });
+    if (b) {
+      parts.push(b.arc);
+    }
+  });
+  const start = corners[0] && looped ? corners[0].arc.to : { x: nodes[0].x, y: nodes[0].y };
+  return { start, parts };
+}
+
 /** SVG path data in the same percent units, for a `viewBox="0 0 100 100"`. */
-export function svgPathData(path: FreePath, close = path.closed): string {
+export function svgPathData(path: FreePath, close = path.closed, size: Size = PERCENT): string {
   const { nodes } = path;
   if (nodes.length === 0) {
     return '';
   }
-  const parts = [`M${fmt(nodes[0].x)} ${fmt(nodes[0].y)}`];
-  for (const s of withoutClosingLine(segments(path, close), close)) {
-    parts.push(
+  const { start, parts } = outline(path, close, size);
+  const commands = [`M${fmt(start.x)} ${fmt(start.y)}`];
+  for (const s of withoutClosingLine(parts, close)) {
+    commands.push(
       s.curved
         ? `C${fmt(s.c1.x)} ${fmt(s.c1.y)} ${fmt(s.c2.x)} ${fmt(s.c2.y)} ${fmt(s.to.x)} ${fmt(s.to.y)}`
         : `L${fmt(s.to.x)} ${fmt(s.to.y)}`,
     );
   }
   if (close && nodes.length > 2) {
-    parts.push('Z');
+    commands.push('Z');
   }
-  return parts.join(' ');
+  return commands.join(' ');
 }
 
 /**
@@ -202,6 +328,7 @@ export function svgPathData(path: FreePath, close = path.closed): string {
 export function cssShape(
   path: FreePath,
   frame: MaskRect = { x: 0, y: 0, width: 100, height: 100 },
+  size: Size = PERCENT,
 ): string {
   const { nodes } = path;
   if (nodes.length === 0) {
@@ -209,8 +336,9 @@ export function cssShape(
   }
   const pos = (p: Point) =>
     `${fmt(((p.x - frame.x) / frame.width) * 100)}% ${fmt(((p.y - frame.y) / frame.height) * 100)}%`;
-  const commands = [`from ${pos(nodes[0])}`];
-  for (const s of withoutClosingLine(segments(path, true), true)) {
+  const { start, parts } = outline(path, true, size);
+  const commands = [`from ${pos(start)}`];
+  for (const s of withoutClosingLine(parts, true)) {
     commands.push(
       s.curved ? `curve to ${pos(s.to)} with ${pos(s.c1)} / ${pos(s.c2)}` : `line to ${pos(s.to)}`,
     );
@@ -261,12 +389,13 @@ function extremes(p0: number, p1: number, p2: number, p3: number): number[] {
  * The smallest rectangle around the closed shape, curves included, limited to the image.
  * Returns null while there are too few nodes to enclose an area.
  */
-export function pathBounds(path: FreePath): MaskRect | null {
+export function pathBounds(path: FreePath, size: Size = PERCENT): MaskRect | null {
   if (!isUsable(path)) {
     return null;
   }
-  const points: Point[] = path.nodes.map((n) => ({ x: n.x, y: n.y }));
-  for (const s of segments(path, true)) {
+  const { start, parts } = outline(path, true, size);
+  const points: Point[] = [start, ...parts.map((s) => s.to)];
+  for (const s of parts) {
     if (s.curved) {
       const ts = [
         ...extremes(s.from.x, s.c1.x, s.c2.x, s.to.x),
@@ -345,6 +474,7 @@ export function pullHandles(path: FreePath, index: number, point: Point): FreePa
   return updateNode(path, index, {
     smooth: true,
     mirrored: true,
+    radius: 0,
     handleOut,
     handleIn: scale(handleOut, -1),
   });
@@ -372,7 +502,7 @@ export function setSmooth(path: FreePath, index: number, smooth: boolean): FreeP
     return path;
   }
   if (!smooth) {
-    return updateNode(path, index, { smooth: false, handleIn: ZERO, handleOut: ZERO });
+    return updateNode(path, index, { smooth: false, radius: 0, handleIn: ZERO, handleOut: ZERO });
   }
   const { prev, next } = neighbours(path, index);
   const toPrev = prev ? length(sub(prev, node)) : 0;
@@ -392,9 +522,34 @@ export function setSmooth(path: FreePath, index: number, smooth: boolean): FreeP
   }
   return updateNode(path, index, {
     smooth: true,
+    radius: 0,
     handleIn: scale(direction, -lengthIn),
     handleOut: scale(direction, lengthOut),
   });
+}
+
+/**
+ * Rounds a node's corner with a radius in image pixels, making it a rounded node. A radius of 0
+ * makes it sharp.
+ */
+export function setRadius(path: FreePath, index: number, radius: number): FreePath {
+  const node = path.nodes[index];
+  const value = Math.max(0, Math.round(radius));
+  if (!node || (!node.smooth && (node.radius ?? 0) === value)) {
+    return path;
+  }
+  return updateNode(path, index, { smooth: false, radius: value, handleIn: ZERO, handleOut: ZERO });
+}
+
+/** A radius to start a rounded node with: a quarter of its shorter neighbouring line. */
+export function defaultRadius(path: FreePath, index: number, size: Size): number {
+  const node = path.nodes[index];
+  const { prev, next } = neighbours(path, index);
+  const lengths = [prev, next]
+    .filter((n): n is PathNode => n !== null)
+    .map((n) => length(sub(toPixels(n, size), toPixels(node, size))));
+  const shortest = lengths.length ? Math.min(...lengths) : 0;
+  return Math.max(1, Math.round(shortest / 4));
 }
 
 /**
@@ -578,12 +733,13 @@ export function freeMaskCss(
   imageWidth: number,
   imageHeight: number,
 ): string {
-  const bounds = pathBounds(path);
+  const size = { width: imageWidth, height: imageHeight };
+  const bounds = pathBounds(path, size);
   if (!bounds) {
     return '';
   }
   if (mode === 'clip') {
-    return `.masked-image {\n  clip-path: ${cssShape(path)};\n}\n`;
+    return `.masked-image {\n  clip-path: ${cssShape(path, undefined, size)};\n}\n`;
   }
   const crop = cropStyles(bounds, imageWidth, imageHeight);
   return [
@@ -591,7 +747,7 @@ export function freeMaskCss(
     '  position: relative;',
     '  overflow: hidden;',
     `  aspect-ratio: ${crop.aspectRatio};`,
-    `  clip-path: ${cssShape(path, bounds)};`,
+    `  clip-path: ${cssShape(path, bounds, size)};`,
     '}',
     '',
     '.masked-image img {',
