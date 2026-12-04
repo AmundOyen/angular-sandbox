@@ -112,7 +112,8 @@
       role="button"
       [attr.aria-label]="item.label"
       [attr.data-node]="item.index"
-      [class.smooth]="item.node.smooth"
+      [class.smooth]="item.type === 'smooth'"
+      [class.rounded]="item.type === 'rounded'"
       [class.selected]="selected() === item.index"
       [class.closable]="canClose() && item.index === 0"
       [style.left.%]="item.node.x"
@@ -129,11 +130,26 @@
     @if (target.kind === 'node') {
       @if (menuNode(); as node) {
         @let index = target.index;
-        @if (node.smooth) {
-          <button mat-menu-item (click)="setSmooth(index, false)">
+        @let type = nodeType(node);
+        @if (type !== 'sharp') {
+          <button mat-menu-item (click)="setType(index, 'sharp')">
             <mat-icon>change_history</mat-icon>
             <span>Make sharp</span>
           </button>
+        }
+        @if (type !== 'smooth') {
+          <button mat-menu-item (click)="setType(index, 'smooth')">
+            <mat-icon>line_curve</mat-icon>
+            <span>Make smooth</span>
+          </button>
+        }
+        @if (type !== 'rounded') {
+          <button mat-menu-item (click)="setType(index, 'rounded')">
+            <mat-icon>rounded_corner</mat-icon>
+            <span>Make rounded</span>
+          </button>
+        }
+        @if (type === 'smooth') {
           <button
             mat-menu-item
             role="menuitemcheckbox"
@@ -143,11 +159,26 @@
             <mat-icon>{{ node.mirrored ? 'check_box' : 'check_box_outline_blank' }}</mat-icon>
             <span>Mirror handles</span>
           </button>
-        } @else {
-          <button mat-menu-item (click)="setSmooth(index, true)">
-            <mat-icon>line_curve</mat-icon>
-            <span>Make smooth</span>
-          </button>
+        }
+        @if (type === 'rounded') {
+          <!-- Clicks and keys stay in the slider instead of closing or navigating the menu. -->
+          <div
+            class="radius"
+            (click)="$event.stopPropagation()"
+            (keydown)="onRadiusKeydown($event)"
+          >
+            <span class="radius-label" id="radius-label">Radius {{ node.radius }} px</span>
+            <mat-slider min="1" step="1" [max]="maxRadius()">
+              <input
+                matSliderThumb
+                aria-labelledby="radius-label"
+                [value]="node.radius"
+                (valueChange)="previewRadius(index, $event)"
+                (dragEnd)="commitRadius()"
+                (change)="commitRadius()"
+              />
+            </mat-slider>
+          </div>
         }
         @if (canClose() && index === 0) {
           <button mat-menu-item (click)="closeShape()">

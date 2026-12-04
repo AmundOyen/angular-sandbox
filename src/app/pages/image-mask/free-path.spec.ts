@@ -3,6 +3,7 @@ import {
   canDeleteNode,
   closePath,
   cssShape,
+  defaultRadius,
   deleteNode,
   EMPTY_PATH,
   FreePath,
@@ -11,12 +12,15 @@ import {
   moveHandle,
   moveNode,
   nearestT,
+  nodeType,
+  outline,
   pathBounds,
   pathFromEllipse,
   pathFromRect,
   pullHandles,
   segments,
   setMirrored,
+  setRadius,
   setSmooth,
   snapPoint,
   snapTargets,
@@ -270,6 +274,75 @@ describe('free-path', () => {
 
     it("doesn't snap a node to itself", () => {
       expect(snapTargets(triangle(), 2).ys).not.toContain(90);
+    });
+  });
+  describe('rounded nodes', () => {
+    const size = { width: 100, height: 100 };
+    const square = () => pathFromRect({ x: 10, y: 10, width: 80, height: 80 });
+    const round = (p: { x: number; y: number }) => [
+      Math.round(p.x * 100) / 100,
+      Math.round(p.y * 100) / 100,
+    ];
+
+    it('switches between sharp, smooth and rounded', () => {
+      let path = setRadius(square(), 1, 20);
+      expect(nodeType(path.nodes[1])).toBe('rounded');
+      path = setSmooth(path, 1, true);
+      expect(path.nodes[1]).toMatchObject({ smooth: true, radius: 0 });
+      path = setRadius(path, 1, 20);
+      expect(path.nodes[1]).toMatchObject({ smooth: false, radius: 20, handleOut: { x: 0, y: 0 } });
+      expect(nodeType(setRadius(path, 1, 0).nodes[1])).toBe('sharp');
+    });
+
+    it('cuts the corner with a circular arc of the radius', () => {
+      // A right angle at (90, 10): the arc leaves the top edge 20 px before the corner and
+      // joins the right edge 20 px below it, with controls 4/3·tan(22.5°)·r along the edges.
+      const { start, parts } = outline(setRadius(square(), 1, 20), true, size);
+      expect(round(start)).toEqual([10, 10]);
+      const [top, arc] = parts;
+      expect(round(top.to)).toEqual([70, 10]);
+      const h = (4 / 3) * Math.tan(Math.PI / 8) * 20;
+      expect(round(arc.c1)).toEqual(round({ x: 70 + h, y: 10 }));
+      expect(round(arc.c2)).toEqual(round({ x: 90, y: 30 - h }));
+      expect(round(arc.to)).toEqual([90, 30]);
+    });
+
+    it('measures the radius in pixels, so it stays circular on any image', () => {
+      // On a 200 × 100 px image, 10 px is 5 % of the width and 10 % of the height.
+      const { parts } = outline(setRadius(square(), 1, 10), true, { width: 200, height: 100 });
+      expect(round(parts[1].from)).toEqual([85, 10]);
+      expect(round(parts[1].to)).toEqual([90, 20]);
+    });
+
+    it('shrinks a radius that would reach past halfway along an edge', () => {
+      const { parts } = outline(setRadius(square(), 1, 1000), true, size);
+      expect(round(parts[1].from)).toEqual([50, 10]);
+      expect(round(parts[1].to)).toEqual([90, 50]);
+    });
+
+    it('starts the outline after a rounded first node and ends with its arc', () => {
+      const { start, parts } = outline(setRadius(square(), 0, 20), true, size);
+      expect(round(start)).toEqual([30, 10]);
+      expect(round(parts[parts.length - 1].to)).toEqual([30, 10]);
+      expect(svgPathData(setRadius(square(), 0, 20), true, size)).toMatch(/^M30 10 L90 10 /);
+    });
+
+    it("doesn't round the ends of an open path", () => {
+      const open = { ...setRadius(square(), 0, 20), closed: false };
+      expect(round(outline(open, false, size).start)).toEqual([10, 10]);
+    });
+
+    it('rounds the corners in the CSS and the bounding box', () => {
+      const rounded = [0, 1, 2, 3].reduce((p, i) => setRadius(p, i, 40), square());
+      expect(cssShape(rounded, undefined, size)).toContain('curve to 90% 50%');
+      // Radius 40 on an 80 px square is a circle: the box is unchanged.
+      expect(pathBounds(rounded, size)).toEqual({ x: 10, y: 10, width: 80, height: 80 });
+    });
+
+    it('starts with a quarter of the shorter neighbouring line', () => {
+      const path = moveNode(square(), 2, { x: 90, y: 50 });
+      // Node 1 at (90, 10) has 80 px to node 0 and 40 px to node 2.
+      expect(defaultRadius(path, 1, size)).toBe(10);
     });
   });
 });

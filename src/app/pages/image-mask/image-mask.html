@@ -122,6 +122,7 @@
         <app-path-selector
           [src]="image.url"
           [alt]="image.name"
+          [imageSize]="imageSize()"
           [snap]="store.snap()"
           [canUndo]="store.canUndo()"
           [canRedo]="store.canRedo()"

@@ -115,6 +115,11 @@ img {
     border-radius: 50%;
   }
 
+  // Between the square of a sharp node and the circle of a smooth one.
+  &.rounded {
+    border-radius: 35%;
+  }
+
   &.selected {
     border-color: #fff;
     background: var(--mat-sys-primary);
@@ -144,4 +149,17 @@ img {
   @media (pointer: coarse) {
     --size: 18px;
   }
+}
+
+// The radius control inside the node's context menu.
+.radius {
+  display: flex;
+  flex-direction: column;
+  padding: 4px 16px 0;
+  min-width: 200px;
+}
+
+.radius-label {
+  font: var(--mat-sys-label-large);
+  color: var(--mat-sys-on-surface-variant);
 }
