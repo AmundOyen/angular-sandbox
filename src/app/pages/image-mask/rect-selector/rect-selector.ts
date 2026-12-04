@@ -1,4 +1,4 @@
-import { Component, computed, ElementRef, input, model, viewChild } from '@angular/core';
+import { Component, computed, ElementRef, input, model, output, viewChild } from '@angular/core';
 import { MaskRect, MIN_SIZE, moveRect, Point, rectFromPoints, resizeBy, resizeEdge } from '../mask';
 
 type Corner = 'nw' | 'ne' | 'se' | 'sw';
@@ -8,11 +8,12 @@ type Handle = Corner | Edge;
 const CORNERS: Corner[] = ['nw', 'ne', 'se', 'sw'];
 const ALL_HANDLES: Handle[] = ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'];
 
-type Drag =
-  | { kind: 'draw'; anchor: Point; start: MaskRect }
-  | { kind: 'move'; origin: Point; start: MaskRect }
+type Drag = (
+  | { kind: 'draw'; anchor: Point }
+  | { kind: 'move'; origin: Point }
   | { kind: 'corner'; anchor: Point }
-  | { kind: 'edge'; edge: Edge };
+  | { kind: 'edge'; edge: Edge }
+) & { start: MaskRect };
 
 /** Keyboard step in percent of the image. */
 const STEP = 1;
@@ -20,7 +21,8 @@ const STEP = 1;
 /**
  * Shows an image with a rectangle the user can draw, move and resize to mark the visible area.
  * Drag on the image to draw a new rectangle, drag inside it to move it, or drag a handle to
- * resize it. When focused, arrow keys move the rectangle and Shift+arrow keys resize it.
+ * resize it. When focused, arrow keys move the rectangle and Shift+arrow keys resize it, and
+ * Ctrl+Z / Ctrl+Shift+Z ask for undo and redo.
  */
 @Component({
   selector: 'app-rect-selector',
@@ -36,6 +38,11 @@ export class RectSelector {
   readonly round = input(false);
   readonly rect = model.required<MaskRect>();
 
+  /** Emits the rectangle as it was before a finished edit, so the edit can be undone. */
+  readonly edited = output<MaskRect>();
+  readonly undo = output<void>();
+  readonly redo = output<void>();
+
   protected readonly box = computed(() => {
     const { x, y, width, height } = this.rect();
     return { left: `${x}%`, top: `${y}%`, width: `${width}%`, height: `${height}%` };
@@ -45,6 +52,7 @@ export class RectSelector {
   protected readonly handles = computed(() => (this.ratio() === null ? ALL_HANDLES : CORNERS));
 
   private readonly stage = viewChild.required<ElementRef<HTMLElement>>('stage');
+  private readonly selection = viewChild.required<ElementRef<HTMLElement>>('selection');
   private drag: Drag | null = null;
 
   protected startDraw(event: PointerEvent): void {
@@ -76,9 +84,9 @@ export class RectSelector {
         x: handle.includes('w') ? x + width : x,
         y: handle.includes('n') ? y + height : y,
       };
-      this.begin(event, { kind: 'corner', anchor });
+      this.begin(event, { kind: 'corner', anchor, start: this.rect() });
     } else {
-      this.begin(event, { kind: 'edge', edge: handle as Edge });
+      this.begin(event, { kind: 'edge', edge: handle as Edge, start: this.rect() });
     }
   }
 
@@ -114,9 +122,22 @@ export class RectSelector {
         this.rect.set(drag.start);
       }
     }
+    if (drag && !sameRect(drag.start, this.rect())) {
+      this.edited.emit(drag.start);
+    }
   }
 
   protected onKeydown(event: KeyboardEvent): void {
+    const key = event.key.toLowerCase();
+    if ((event.ctrlKey || event.metaKey) && (key === 'z' || key === 'y')) {
+      event.preventDefault();
+      if (key === 'y' || event.shiftKey) {
+        this.redo.emit();
+      } else {
+        this.undo.emit();
+      }
+      return;
+    }
     const delta: Record<string, [number, number]> = {
       ArrowLeft: [-STEP, 0],
       ArrowRight: [STEP, 0],
@@ -129,13 +150,21 @@ export class RectSelector {
     }
     event.preventDefault();
     const [dx, dy] = step;
+    const before = this.rect();
     this.rect.set(
-      event.shiftKey ? resizeBy(this.rect(), dx, dy, this.ratio()) : moveRect(this.rect(), dx, dy),
+      event.shiftKey ? resizeBy(before, dx, dy, this.ratio()) : moveRect(before, dx, dy),
     );
+    // Each key press is its own undo step.
+    if (!sameRect(before, this.rect())) {
+      this.edited.emit(before);
+    }
   }
 
   private begin(event: PointerEvent, drag: Drag): void {
     this.drag = drag;
+    // Focus the selection, so the keyboard shortcuts work right after using the mouse, without
+    // the focus ring meant for keyboard users.
+    this.selection().nativeElement.focus({ preventScroll: true, focusVisible: false });
     (event.target as Element).setPointerCapture?.(event.pointerId);
     event.preventDefault();
   }
@@ -152,4 +181,8 @@ export class RectSelector {
   private atLeastMinSize(rect: MaskRect): MaskRect {
     return rect.width < MIN_SIZE || rect.height < MIN_SIZE ? this.rect() : rect;
   }
+}
+
+function sameRect(a: MaskRect, b: MaskRect): boolean {
+  return a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height;
 }

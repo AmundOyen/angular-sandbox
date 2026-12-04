@@ -16,8 +16,20 @@ import {
   turnRect,
 } from './mask';
 
-/** How many free-form edits can be undone. */
+/** How many edits can be undone. */
 const HISTORY_LIMIT = 100;
+
+/**
+ * Everything an undo brings back: the shape and its outline, with the ratio settings the
+ * rectangle was fitted to. The preview mode and snapping are view settings, so they're left out.
+ */
+interface MaskSnapshot {
+  shape: MaskShape;
+  rect: MaskRect;
+  path: FreePath;
+  ratio: RatioPreset;
+  orientation: Orientation;
+}
 
 /**
  * Holds the image and its mask for the rest of the session, so they survive navigating
@@ -41,8 +53,8 @@ export class ImageMaskStore {
   /** Whether dragged nodes and handles line up with the image and other nodes. */
   readonly snap = signal(true);
 
-  private readonly undoStack = signal<FreePath[]>([]);
-  private readonly redoStack = signal<FreePath[]>([]);
+  private readonly undoStack = signal<MaskSnapshot[]>([]);
+  private readonly redoStack = signal<MaskSnapshot[]>([]);
   readonly canUndo = computed(() => this.undoStack().length > 0);
   readonly canRedo = computed(() => this.redoStack().length > 0);
 
@@ -86,16 +98,23 @@ export class ImageMaskStore {
 
   setRatio(id: string): void {
     const preset = RATIO_PRESETS.find((p) => p.id === id);
-    if (!preset) {
+    if (!preset || preset === this.ratio()) {
       return;
     }
+    const before = this.snapshot();
     this.ratio.set(preset);
     this.rect.update((rect) => fitToRatio(rect, this.percentRatio()));
+    this.record(before);
   }
 
   setShape(shape: MaskShape): void {
     const previous = this.shape();
+    if (shape === previous) {
+      return;
+    }
+    const before = this.snapshot();
     this.shape.set(shape);
+    this.record(before);
     // Start the free-form shape from the outline the user already has, ready to edit.
     if (shape === 'free' && this.path().nodes.length === 0) {
       this.path.set(
@@ -105,15 +124,20 @@ export class ImageMaskStore {
   }
 
   /**
-   * Records `before` as the state to return to on undo, after the path has been changed from it.
+   * Records `before` as the path to return to on undo, after the path has been changed from it.
    * Drags change the path many times and record once, when they end.
    */
   recordPathEdit(before: FreePath): void {
-    if (before === this.path()) {
-      return;
+    if (before !== this.path()) {
+      this.record({ ...this.snapshot(), path: before });
     }
-    this.undoStack.update((stack) => [...stack, before].slice(-HISTORY_LIMIT));
-    this.redoStack.set([]);
+  }
+
+  /** Records `before` as the rectangle to return to on undo, like {@link recordPathEdit}. */
+  recordRectEdit(before: MaskRect): void {
+    if (before !== this.rect()) {
+      this.record({ ...this.snapshot(), rect: before });
+    }
   }
 
   /** Replaces the path as one undoable step. */
@@ -128,8 +152,8 @@ export class ImageMaskStore {
     if (stack.length === 0) {
       return;
     }
-    this.redoStack.update((redo) => [...redo, this.path()]);
-    this.path.set(stack[stack.length - 1]);
+    this.redoStack.update((redo) => [...redo, this.snapshot()]);
+    this.restore(stack[stack.length - 1]);
     this.undoStack.set(stack.slice(0, -1));
   }
 
@@ -138,9 +162,33 @@ export class ImageMaskStore {
     if (stack.length === 0) {
       return;
     }
-    this.undoStack.update((undo) => [...undo, this.path()]);
-    this.path.set(stack[stack.length - 1]);
+    this.undoStack.update((undo) => [...undo, this.snapshot()]);
+    this.restore(stack[stack.length - 1]);
     this.redoStack.set(stack.slice(0, -1));
+  }
+
+  private snapshot(): MaskSnapshot {
+    return {
+      shape: this.shape(),
+      rect: this.rect(),
+      path: this.path(),
+      ratio: this.ratio(),
+      orientation: this.orientation(),
+    };
+  }
+
+  private restore(snapshot: MaskSnapshot): void {
+    this.shape.set(snapshot.shape);
+    this.rect.set(snapshot.rect);
+    this.path.set(snapshot.path);
+    this.ratio.set(snapshot.ratio);
+    this.orientation.set(snapshot.orientation);
+  }
+
+  /** Adds a state to return to on undo, and forgets what could be redone. */
+  private record(before: MaskSnapshot): void {
+    this.undoStack.update((stack) => [...stack, before].slice(-HISTORY_LIMIT));
+    this.redoStack.set([]);
   }
 
   setOrientation(orientation: Orientation): void {
@@ -148,12 +196,14 @@ export class ImageMaskStore {
     if (orientation === this.orientation()) {
       return;
     }
+    const before = this.snapshot();
     this.orientation.set(orientation);
     if (image) {
       // Turn the current area rather than refit it, so flipping back and forth doesn't shrink it.
       const turned = turnRect(this.rect(), image.width / image.height);
       this.rect.set(fitToRatio(turned, this.percentRatio()));
     }
+    this.record(before);
   }
 
   private resetPath(): void {

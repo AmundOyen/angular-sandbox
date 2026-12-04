@@ -207,10 +207,18 @@ describe('ImageMask', () => {
       button('Undo').click();
       await fixture.whenStable();
       expect(store.path()).toBe(start);
+      expect(store.shape()).toBe('free');
+
+      // Switching to free form is a step of its own.
+      button('Undo').click();
+      await fixture.whenStable();
+      expect(store.shape()).toBe('rect');
       expect(button('Undo').disabled).toBe(true);
 
       button('Redo').click();
+      button('Redo').click();
       await fixture.whenStable();
+      expect(store.shape()).toBe('free');
       expect(store.path().nodes).toHaveLength(3);
     });
 
@@ -222,6 +230,111 @@ describe('ImageMask', () => {
       await selectFile(png('other.png'));
       expect(store.canUndo()).toBe(false);
       expect(store.path().nodes).toHaveLength(4);
+    });
+  });
+
+  describe('undo and redo', () => {
+    const button = (label: string) =>
+      element.querySelector(`button[aria-label="${label}"]`) as HTMLButtonElement;
+
+    /** Drags in the rectangle editor, in percent of a 200 × 100 px stage. */
+    function drag(target: Element, from: [number, number], to: [number, number]): void {
+      const at = ([x, y]: [number, number]) => ({
+        bubbles: true,
+        button: 0,
+        clientX: x * 2,
+        clientY: y,
+      });
+      target.dispatchEvent(new MouseEvent('pointerdown', at(from)));
+      target.dispatchEvent(new MouseEvent('pointermove', at(to)));
+      target.dispatchEvent(new MouseEvent('pointerup', at(to)));
+    }
+
+    beforeEach(async () => {
+      await selectFile(png());
+      const stage = element.querySelector('app-rect-selector .stage') as HTMLElement;
+      stage.getBoundingClientRect = () => ({ left: 0, top: 0, width: 200, height: 100 }) as DOMRect;
+    });
+
+    it('offers undo and redo for the rectangle, starting with nothing to undo', () => {
+      expect(button('Undo')).toBeTruthy();
+      expect(button('Undo').disabled).toBe(true);
+      expect(button('Redo').disabled).toBe(true);
+    });
+
+    it('undoes and redoes moving the rectangle, one step per drag', async () => {
+      const rounded = () => {
+        const { x, y, width, height } = store.rect();
+        return { x: Math.round(x), y: Math.round(y), width, height };
+      };
+      const selection = element.querySelector('app-rect-selector .selection') as HTMLElement;
+      drag(selection, [50, 50], [55, 52]);
+      drag(selection, [55, 52], [60, 54]);
+      expect(rounded()).toEqual({ x: 20, y: 14, width: 80, height: 80 });
+
+      store.undo();
+      expect(rounded()).toEqual({ x: 15, y: 12, width: 80, height: 80 });
+      store.undo();
+      expect(rounded()).toEqual({ x: 10, y: 10, width: 80, height: 80 });
+      expect(store.canUndo()).toBe(false);
+
+      store.redo();
+      expect(rounded()).toEqual({ x: 15, y: 12, width: 80, height: 80 });
+    });
+
+    it('undoes with Ctrl+Z and redoes with Ctrl+Shift+Z in the rectangle editor', async () => {
+      const selection = element.querySelector('app-rect-selector .selection') as HTMLElement;
+      const key = (init: KeyboardEventInit) =>
+        selection.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, ...init }));
+      key({ key: 'ArrowRight' });
+      expect(store.rect().x).toBe(11);
+      key({ key: 'z', ctrlKey: true });
+      expect(store.rect().x).toBe(10);
+      key({ key: 'Z', ctrlKey: true, shiftKey: true });
+      expect(store.rect().x).toBe(11);
+    });
+
+    it("doesn't record a click that leaves the rectangle as it was", () => {
+      const stage = element.querySelector('app-rect-selector .stage') as HTMLElement;
+      drag(stage, [95, 95], [95, 95]);
+      expect(store.canUndo()).toBe(false);
+    });
+
+    it('undoes switching to a circle, and a ratio with the rectangle it fitted', async () => {
+      store.setShape('circle');
+      store.setRatio('1:1');
+      expect(store.rect()).toEqual({ x: 30, y: 10, width: 40, height: 80 });
+
+      store.undo();
+      expect(store.ratio().id).toBe('free');
+      expect(store.rect()).toEqual({ x: 10, y: 10, width: 80, height: 80 });
+      expect(store.shape()).toBe('circle');
+
+      store.undo();
+      expect(store.shape()).toBe('rect');
+    });
+
+    it('undoes turning the orientation', () => {
+      store.setRatio('4:3');
+      const landscape = store.rect();
+      store.setOrientation('portrait');
+      store.undo();
+      expect(store.orientation()).toBe('landscape');
+      expect(store.rect()).toEqual(landscape);
+    });
+
+    it('forgets what could be redone after a new edit', () => {
+      store.setShape('circle');
+      store.undo();
+      expect(store.canRedo()).toBe(true);
+      store.setRatio('1:1');
+      expect(store.canRedo()).toBe(false);
+    });
+
+    it("doesn't record choosing the shape or ratio that is already set", () => {
+      store.setShape('rect');
+      store.setRatio('free');
+      expect(store.canUndo()).toBe(false);
     });
   });
 

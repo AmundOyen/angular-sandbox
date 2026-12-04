@@ -254,10 +254,16 @@ describe('PathSelector', () => {
       expect(item(items, 'Make smooth')).toBeTruthy();
       expect(item(items, 'Make rounded')).toBeUndefined();
       const slider = document.querySelector('.radius input[type="range"]') as HTMLInputElement;
-      for (const value of ['15', '20']) {
-        slider.value = value;
-        slider.dispatchEvent(new Event('input'));
-      }
+      // The radius, its label and the outline follow the slider while it is dragged.
+      const outlineBefore = element.querySelector('.outline')!.getAttribute('d');
+      slider.value = '15';
+      slider.dispatchEvent(new Event('input'));
+      await fixture.whenStable();
+      expect(host.path().nodes[1].radius).toBe(15);
+      expect(document.querySelector('.radius-label')?.textContent).toContain('Radius 15 px');
+      expect(element.querySelector('.outline')!.getAttribute('d')).not.toBe(outlineBefore);
+      slider.value = '20';
+      slider.dispatchEvent(new Event('input'));
       slider.dispatchEvent(new Event('change'));
       expect(host.path().nodes[1].radius).toBe(20);
       expect(host.edits.length).toBe(editsBefore + 1);
