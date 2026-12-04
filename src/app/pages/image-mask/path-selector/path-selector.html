@@ -180,11 +180,13 @@
           >
             <span class="radius-label" id="radius-label">Radius {{ node.radius }} px</span>
             <mat-slider min="1" step="1" [max]="maxRadius()">
+              <!-- The native input event fires on every move; valueChange only on release. -->
               <input
+                #thumb
                 matSliderThumb
                 aria-labelledby="radius-label"
                 [value]="node.radius"
-                (valueChange)="previewRadius(index, $event)"
+                (input)="previewRadius(index, thumb.valueAsNumber)"
                 (dragEnd)="commitRadius()"
                 (change)="commitRadius()"
               />
