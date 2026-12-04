@@ -458,13 +458,8 @@ export function nearestT(segment: Segment, point: Point, pixels: Point = { x: 1,
 }
 
 /**
- * Splits a segment at a parameter with a new node. A line gets a sharp node. A curve gets a
- * smooth, mirrored node on it, with handles along the curve's direction there.
- *
- * The split keeps the curve's shape exactly where it can: an unmirrored neighbour's handle is
- * shortened to fit its half. Mirrored neighbours keep their handles so they stay mirrored and
- * the curves beyond them don't change, and the new node's handles get the same length; both
- * make the two halves shift slightly.
+ * Splits a segment at a parameter with a new node, without changing the shape. On a curve the
+ * new node is smooth with handles that may differ in length, so they are not mirrored.
  */
 export function insertNode(path: FreePath, segmentIndex: number, t: number): FreePath {
   const segment = segments(path)[segmentIndex];
@@ -472,7 +467,9 @@ export function insertNode(path: FreePath, segmentIndex: number, t: number): Fre
     return path;
   }
   const { nodes } = path;
+  const a = nodes[segmentIndex];
   const bIndex = (segmentIndex + 1) % nodes.length;
+  const b = nodes[bIndex];
 
   if (!segment.curved) {
     const node = sharpNode(lerp(segment.from, segment.to, t));
@@ -489,36 +486,39 @@ export function insertNode(path: FreePath, segmentIndex: number, t: number): Fre
   const p012 = lerp(p01, p12, t);
   const p123 = lerp(p12, p23, t);
   const mid = lerp(p012, p123, t);
-  const handleIn = sub(p012, mid);
-  const handleOut = sub(p123, mid);
-  // The split handles point in opposite directions; even out their lengths to mirror them.
-  const half = (length(handleIn) + length(handleOut)) / 2;
-  let direction = length(handleOut) > 1e-9 ? handleOut : scale(handleIn, -1);
-  if (length(direction) < 1e-9) {
-    direction = sub(segment.to, segment.from);
-  }
-  direction = scale(direction, 1 / (length(direction) || 1));
   const node: PathNode = {
     x: mid.x,
     y: mid.y,
     smooth: true,
-    mirrored: true,
-    handleIn: scale(direction, -half),
-    handleOut: scale(direction, half),
+    mirrored: false,
+    handleIn: sub(p012, mid),
+    handleOut: sub(p123, mid),
   };
   const updated = nodes.map((n, i) => {
-    if (i === segmentIndex && n.smooth && !n.mirrored) {
-      return { ...n, handleOut: sub(p01, n) };
+    if (i === segmentIndex && n.smooth) {
+      return { ...n, handleOut: sub(p01, n), mirrored: false };
     }
-    if (i === bIndex && n.smooth && !n.mirrored) {
-      return { ...n, handleIn: sub(p23, n) };
+    if (i === bIndex && n.smooth) {
+      return { ...n, handleIn: sub(p23, n), mirrored: false };
     }
     return n;
   });
+  // Keep mirroring where the split didn't change the handles' lengths relative to each other.
+  if (a.smooth && a.mirrored) {
+    updated[segmentIndex] = keepMirroredIfStill(updated[segmentIndex]);
+  }
+  if (b.smooth && b.mirrored) {
+    updated[bIndex] = keepMirroredIfStill(updated[bIndex]);
+  }
   return {
     ...path,
     nodes: [...updated.slice(0, segmentIndex + 1), node, ...updated.slice(segmentIndex + 1)],
   };
+}
+
+function keepMirroredIfStill(node: PathNode): PathNode {
+  const sum = add(node.handleIn, node.handleOut);
+  return length(sum) < 1e-6 ? { ...node, mirrored: true } : node;
 }
 
 export interface SnapTargets {
