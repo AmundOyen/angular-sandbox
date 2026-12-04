@@ -14,7 +14,6 @@ import {
 import { MatDividerModule } from '@angular/material/divider';
 import { MatIconModule } from '@angular/material/icon';
 import { MatMenuModule } from '@angular/material/menu';
-import { MatSliderModule } from '@angular/material/slider';
 import {
   addNode,
   canDeleteNode,
@@ -46,6 +45,7 @@ import {
   EMPTY_PATH,
 } from '../free-path';
 import { Point } from '../mask';
+import { RadiusSlider } from '../radius-slider/radius-slider';
 
 type Drag =
   | { kind: 'place'; index: number; origin: Point; before: FreePath; pulling: boolean }
@@ -94,7 +94,7 @@ const BIG_STEP = 10;
  */
 @Component({
   selector: 'app-path-selector',
-  imports: [MatDividerModule, MatIconModule, MatMenuModule, MatSliderModule],
+  imports: [MatDividerModule, MatIconModule, MatMenuModule, RadiusSlider],
   templateUrl: './path-selector.html',
   styleUrl: './path-selector.scss',
 })
@@ -157,7 +157,8 @@ export class PathSelector {
   protected readonly minNodes = MIN_NODES;
   protected readonly nodeType = nodeType;
   protected readonly sides: HandleSide[] = ['in', 'out'];
-  protected readonly selected = signal<number | null>(null);
+  /** The node last clicked, focused or right-clicked, if any. */
+  readonly selected = model<number | null>(null);
   protected readonly menuTarget = signal<MenuTarget>({ kind: 'empty' });
   /** Where the pointer is while drawing, for the line to the next node. */
   private readonly cursor = signal<Point | null>(null);

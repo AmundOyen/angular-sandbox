@@ -1,0 +1,22 @@
+:host {
+  display: flex;
+  flex-direction: column;
+}
+
+// Label and slider side by side, for a toolbar.
+:host(.inline) {
+  flex-direction: row;
+  align-items: center;
+  gap: 4px;
+
+  mat-slider {
+    width: 180px;
+  }
+}
+
+.radius-label {
+  font: var(--mat-sys-label-large);
+  color: var(--mat-sys-on-surface-variant);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
