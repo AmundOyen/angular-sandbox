@@ -32,6 +32,7 @@ describe('navIdForUrl', () => {
     expect(navIdForUrl('/accordion')).toBe('/accordion');
     expect(navIdForUrl('/accordion/details?tab=1#top')).toBe('/accordion');
     expect(navIdForUrl('/image-mask;x=1')).toBe('/image-mask');
+    expect(navIdForUrl('/kanban/lx3-abc123')).toBe('/kanban');
   });
 });
 

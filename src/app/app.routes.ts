@@ -22,9 +22,14 @@ const pages: Routes = [
   },
   {
     path: 'kanban',
-    loadComponent: () => import('./pages/kanban/kanban').then((m) => m.Kanban),
+    loadComponent: () => import('./pages/kanban/board-list-page').then((m) => m.KanbanBoardList),
     title: 'Kanban',
     data: { navIcon: 'view_kanban' },
+  },
+  {
+    path: 'kanban/:boardId',
+    loadComponent: () => import('./pages/kanban/board-page').then((m) => m.KanbanBoardPage),
+    title: 'Kanban',
   },
   {
     path: 'material-icons',

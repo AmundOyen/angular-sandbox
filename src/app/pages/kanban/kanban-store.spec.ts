@@ -1,3 +1,8 @@
+import {
+  createEnvironmentInjector,
+  EnvironmentInjector,
+  runInInjectionContext,
+} from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 
 import { AuthService } from '../../auth/auth';
@@ -13,12 +18,10 @@ import {
   parseBoardState,
   serializeBoard,
 } from './kanban-board';
-import {
-  kanbanStorageKey,
-  KanbanStore,
-  LEGACY_KANBAN_STORAGE_KEY,
-  SAVE_DELAY_MS,
-} from './kanban-store';
+import { DEFAULT_BOARD_ID } from './board-list';
+import { BoardListStore } from './board-list-store';
+import { KanbanStore, SAVE_DELAY_MS } from './kanban-store';
+import { kanbanStorageKey, LEGACY_KANBAN_STORAGE_KEY } from './storage-keys';
 import { FakeKanbanCloud, provideKanbanTesting } from './testing';
 
 /** A deletion time that is recent whenever the tests run. */
@@ -36,8 +39,8 @@ describe('KanbanStore', () => {
     await TestBed.inject(AuthService).init();
   });
 
-  function create(): KanbanStore {
-    return TestBed.inject(KanbanStore);
+  function create(boardId = DEFAULT_BOARD_ID): KanbanStore {
+    return TestBed.runInInjectionContext(() => new KanbanStore(boardId));
   }
 
   function names(store: KanbanStore): string[] {
@@ -114,6 +117,23 @@ describe('KanbanStore', () => {
       JSON.stringify({ columns: [], deleted: {} }),
     );
     expect(names(create())).toEqual(['To do', 'In progress', 'Done']);
+  });
+
+  it('keeps each board under its own storage key', () => {
+    create().addColumn('First board');
+    const other = create('other');
+    expect(names(other)).toEqual(['To do', 'In progress', 'Done']);
+    other.addColumn('Other board');
+
+    expect(names(create())).toContain('First board');
+    expect(names(create())).not.toContain('Other board');
+    expect(names(create('other'))).toContain('Other board');
+  });
+
+  it('moves the board saved before sign-in only to the first board', () => {
+    localStorage.setItem(LEGACY_KANBAN_STORAGE_KEY, JSON.stringify([]));
+    expect(names(create('other'))).toEqual(['To do', 'In progress', 'Done']);
+    expect(localStorage.getItem(LEGACY_KANBAN_STORAGE_KEY)).not.toBeNull();
   });
 
   it('falls back to the default board when storage is invalid', () => {
@@ -360,17 +380,17 @@ describe('KanbanStore', () => {
     });
 
     it('uploads the board when the cloud has none yet', async () => {
-      cloud.remote = null;
+      cloud.board().remote = null;
       const store = create();
       await settle();
-      expect(cloud.saves.length).toBe(1);
-      expect(cloud.saves[0]).toEqual(store.boardState());
+      expect(cloud.board().saves.length).toBe(1);
+      expect(cloud.board().saves[0]).toEqual(store.boardState());
       expect(store.syncStatus()).toBe('synced');
     });
 
     it('takes the board from the cloud without saving it back when nothing is newer here', async () => {
       const [todo, ...rest] = defaultBoard();
-      cloud.remote = {
+      cloud.board().remote = {
         columns: [
           {
             ...todo,
@@ -385,74 +405,74 @@ describe('KanbanStore', () => {
       const store = create();
       await settle();
       expect(titles(store, 0)).toEqual(['From the cloud']);
-      expect(cloud.saves).toEqual([]);
+      expect(cloud.board().saves).toEqual([]);
       expect(store.syncStatus()).toBe('synced');
     });
 
     it('saves quick edits together after a short delay', async () => {
-      cloud.remote = defaultState();
+      cloud.board().remote = defaultState();
       const store = create();
       await settle();
 
       store.addColumn('A');
       store.addColumn('B');
       expect(store.syncStatus()).toBe('saving');
-      expect(cloud.saves).toEqual([]);
+      expect(cloud.board().saves).toEqual([]);
 
       await settle();
-      expect(cloud.saves.length).toBe(1);
-      expect(cloud.saves[0].columns.map((c) => c.name)).toContain('B');
+      expect(cloud.board().saves.length).toBe(1);
+      expect(cloud.board().saves[0].columns.map((c) => c.name)).toContain('B');
       expect(store.syncStatus()).toBe('synced');
     });
 
     it('applies changes and deletions from another device', async () => {
-      cloud.remote = defaultState();
+      cloud.board().remote = defaultState();
       const store = create();
       await settle();
       const [todo] = store.columns();
 
-      cloud.emit({
+      cloud.board().emit({
         columns: store.columns().slice(1),
         deleted: { [todo.id]: recent() },
       });
       await settle();
       expect(names(store)).toEqual(['In progress', 'Done']);
-      expect(cloud.saves).toEqual([]);
+      expect(cloud.board().saves).toEqual([]);
     });
 
     it('saves back local changes the other device does not have', async () => {
-      cloud.remote = defaultState();
+      cloud.board().remote = defaultState();
       const store = create();
       await settle();
       store.addColumn('Local');
       // Another device saves before this one does.
       const other = recent();
-      cloud.emit({ columns: [...defaultBoard()], deleted: { other } });
+      cloud.board().emit({ columns: [...defaultBoard()], deleted: { other } });
       await settle();
 
-      const last = cloud.saves.at(-1)!;
+      const last = cloud.board().saves.at(-1)!;
       expect(last.columns.map((c) => c.name)).toContain('Local');
       expect(last.deleted).toEqual({ other });
     });
 
     it('does not take or save back old deletions from the cloud', async () => {
-      cloud.remote = { columns: [...defaultBoard()], deleted: { old: expired() } };
+      cloud.board().remote = { columns: [...defaultBoard()], deleted: { old: expired() } };
       const store = create();
       await settle();
       expect(store.boardState().deleted).toEqual({});
       // Nothing is newer here, so nothing is saved: the devices don't keep overwriting each other.
-      expect(cloud.saves).toEqual([]);
+      expect(cloud.board().saves).toEqual([]);
       expect(store.syncStatus()).toBe('synced');
 
       store.addColumn('Local');
       await settle();
-      expect(cloud.saves.at(-1)!.deleted).toEqual({});
+      expect(cloud.board().saves.at(-1)!.deleted).toEqual({});
     });
 
     it('reports errors, keeps working locally, and retries on the next change', async () => {
       vi.spyOn(console, 'error').mockImplementation(() => {});
-      cloud.remote = defaultState();
-      cloud.saveError = new Error('permission-denied');
+      cloud.board().remote = defaultState();
+      cloud.board().saveError = new Error('permission-denied');
       const store = create();
       await settle();
 
@@ -461,20 +481,70 @@ describe('KanbanStore', () => {
       expect(store.syncStatus()).toBe('error');
       expect(names(store)).toContain('A');
 
-      cloud.saveError = null;
+      cloud.board().saveError = null;
       store.addColumn('B');
       await settle();
       expect(store.syncStatus()).toBe('synced');
-      expect(cloud.saves.at(-1)!.columns.map((c) => c.name)).toEqual(
-        expect.arrayContaining(['A', 'B']),
-      );
+      expect(
+        cloud
+          .board()
+          .saves.at(-1)!
+          .columns.map((c) => c.name),
+      ).toEqual(expect.arrayContaining(['A', 'B']));
+    });
+
+    it('syncs each board with its own document', async () => {
+      cloud.board('other').remote = null;
+      const store = create('other');
+      await settle();
+      store.addColumn('Other');
+      await settle();
+      expect(
+        cloud
+          .board('other')
+          .saves.at(-1)!
+          .columns.map((c) => c.name),
+      ).toContain('Other');
+      expect(cloud.board().saves).toEqual([]);
+    });
+
+    it('saves a pending change when the store is destroyed', async () => {
+      cloud.board('other').remote = null;
+      const injector = createEnvironmentInjector([], TestBed.inject(EnvironmentInjector));
+      const store = runInInjectionContext(injector, () => new KanbanStore('other'));
+      await settle();
+      store.addColumn('Last change');
+      injector.destroy();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(
+        cloud
+          .board('other')
+          .saves.at(-1)!
+          .columns.map((c) => c.name),
+      ).toContain('Last change');
+    });
+
+    it('stops saving a board once it is deleted', async () => {
+      cloud.list.remote = null;
+      const boardList = TestBed.inject(BoardListStore);
+      const board = boardList.addBoard('Doomed');
+      cloud.board(board.id).remote = null;
+      const store = create(board.id);
+      await settle();
+      const saves = cloud.board(board.id).saves.length;
+
+      store.addColumn('Unsaved');
+      boardList.removeBoard(board.id);
+      await settle();
+      expect(cloud.board(board.id).saves.length).toBe(saves);
+      expect(cloud.deletedBoards).toEqual([board.id]);
     });
 
     it('reports a failed connection', async () => {
       vi.spyOn(console, 'error').mockImplementation(() => {});
       const store = create();
       await settle();
-      cloud.fail(new Error('offline'));
+      cloud.board().fail(new Error('offline'));
       expect(store.syncStatus()).toBe('error');
     });
   });

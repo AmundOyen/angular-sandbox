@@ -288,7 +288,7 @@ export function mergeBoards(
 }
 
 /** The union of both sides' deletions, keeping the later time for an item deleted on both. */
-function mergeTombstones(local: Tombstones, incoming: Tombstones): Tombstones {
+export function mergeTombstones(local: Tombstones, incoming: Tombstones): Tombstones {
   const result: Record<string, string> = { ...local };
   for (const [id, deletedAt] of Object.entries(incoming)) {
     if (!(id in result) || Date.parse(deletedAt) > Date.parse(result[id])) {
@@ -306,7 +306,10 @@ function winners(local: readonly KanbanColumn[], incoming: readonly KanbanColumn
   );
 }
 
-function isNewer(item: { updatedAt: string }, other: { updatedAt?: string } | undefined): boolean {
+export function isNewer(
+  item: { updatedAt: string },
+  other: { updatedAt?: string } | undefined,
+): boolean {
   return !other?.updatedAt || Date.parse(item.updatedAt) > Date.parse(other.updatedAt);
 }
 
@@ -314,7 +317,7 @@ function isNewer(item: { updatedAt: string }, other: { updatedAt?: string } | un
  * Starts from the `local` order and moves or adds each incoming item whose id is in `wins` to
  * just after its nearest preceding incoming item that is already in the result.
  */
-function mergeOrder<T extends { id: string }>(
+export function mergeOrder<T extends { id: string }>(
   local: readonly T[],
   incoming: readonly T[],
   wins: ReadonlySet<string>,

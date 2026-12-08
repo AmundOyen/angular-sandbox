@@ -1,0 +1,41 @@
+// The header shared by the boards page and a board: title, sync status, hint and actions.
+@mixin page-header {
+  .page-header {
+    display: flex;
+    // On narrow screens the actions wrap below the description.
+    flex-wrap: wrap;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 8px 16px;
+    margin-bottom: 16px;
+
+    .intro {
+      flex: 1 1 320px;
+      min-width: 0;
+    }
+  }
+
+  .title-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 16px;
+    margin-bottom: 4px;
+  }
+
+  h1 {
+    margin: 0;
+  }
+
+  .hint {
+    color: var(--mat-sys-on-surface-variant);
+    margin: 0;
+    max-width: 720px;
+  }
+
+  .header-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+}

@@ -1,63 +1,22 @@
+@use 'page-header';
+
 :host {
   display: flex;
   flex-direction: column;
   min-height: 100%;
 }
 
-.page-header {
-  display: flex;
-  // On narrow screens the actions wrap below the description.
-  flex-wrap: wrap;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 8px 16px;
-  margin-bottom: 16px;
-
-  .intro {
-    flex: 1 1 320px;
-  }
-}
+@include page-header.page-header;
 
 .title-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px 16px;
-  margin-bottom: 4px;
+  // The back button sits closer to the board's name than the sync status does.
+  .back {
+    margin-right: -8px;
+  }
 }
 
 h1 {
-  margin: 0;
-}
-
-.sync-status {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  color: var(--mat-sys-on-surface-variant);
-  font: var(--mat-sys-label-large);
-
-  mat-icon {
-    font-size: 20px;
-    width: 20px;
-    height: 20px;
-  }
-
-  &[data-status='error'] {
-    color: var(--mat-sys-error);
-  }
-}
-
-.hint {
-  color: var(--mat-sys-on-surface-variant);
-  margin: 0;
-  max-width: 720px;
-}
-
-.header-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
+  overflow-wrap: anywhere;
 }
 
 // The board scrolls sideways on its own when the columns don't fit.

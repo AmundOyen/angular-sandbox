@@ -1,0 +1,64 @@
+@use 'page-header';
+
+@include page-header.page-header;
+
+.boards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: 16px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.board {
+  display: flex;
+  align-items: center;
+  min-height: 72px;
+  padding-right: 4px;
+  border-radius: 16px;
+  background: var(--mat-sys-surface-container);
+  transition: background-color 150ms;
+
+  &:hover {
+    background: var(--mat-sys-surface-container-high);
+  }
+}
+
+.board-link {
+  flex: 1;
+  align-self: stretch;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  padding: 16px;
+  border-radius: 16px;
+  color: var(--mat-sys-on-surface);
+  font: var(--mat-sys-title-medium);
+  text-decoration: none;
+
+  mat-icon {
+    flex: none;
+    color: var(--mat-sys-primary);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--mat-sys-primary);
+  }
+}
+
+.board-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.board-menu {
+  flex: none;
+  color: var(--mat-sys-on-surface-variant);
+}
+
+.no-boards {
+  color: var(--mat-sys-on-surface-variant);
+}

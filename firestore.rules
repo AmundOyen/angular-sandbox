@@ -1,16 +1,29 @@
 rules_version = '2';
 
 // Each signed-in user can read and write only their own documents, under users/{uid}.
-// The kanban board is users/{uid}/boards/kanban. Everything else is denied.
+// Each kanban board is users/{uid}/boards/{boardId}, and the list of boards with their names is
+// users/{uid}/boardLists/kanban. Everything else is denied.
 service cloud.firestore {
   match /databases/{database}/documents {
+    function isOwner(uid) {
+      return request.auth != null && request.auth.uid == uid;
+    }
+
     match /users/{uid}/boards/{boardId} {
-      allow read: if request.auth != null && request.auth.uid == uid;
-      allow write: if request.auth != null
-        && request.auth.uid == uid
-        && boardId == 'kanban'
+      allow read, delete: if isOwner(uid);
+      allow create, update: if isOwner(uid)
+        && boardId.matches('[A-Za-z0-9-]{1,64}')
         && request.resource.data.keys().hasOnly(['columns', 'deleted', 'savedAt'])
         && request.resource.data.columns is list
+        && request.resource.data.deleted is map;
+    }
+
+    match /users/{uid}/boardLists/{listId} {
+      allow read: if isOwner(uid);
+      allow create, update: if isOwner(uid)
+        && listId == 'kanban'
+        && request.resource.data.keys().hasOnly(['boards', 'deleted', 'savedAt'])
+        && request.resource.data.boards is list
         && request.resource.data.deleted is map;
     }
   }
