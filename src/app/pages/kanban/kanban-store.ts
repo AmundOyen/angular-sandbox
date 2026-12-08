@@ -1,6 +1,8 @@
-import { computed, DestroyRef, inject, Injectable, signal } from '@angular/core';
+import { computed, inject, Signal } from '@angular/core';
 
 import { AuthService } from '../../auth/auth';
+import { DEFAULT_BOARD_ID } from './board-list';
+import { BoardListStore } from './board-list-store';
 import {
   BoardState,
   createId,
@@ -17,79 +19,50 @@ import {
   TaskContent,
   timestamp,
 } from './kanban-board';
-import { KANBAN_CLOUD, KanbanCloud } from './kanban-cloud';
+import { KANBAN_CLOUD } from './kanban-cloud';
+import { kanbanStorageKey, LEGACY_KANBAN_STORAGE_KEY } from './storage-keys';
+import { readJson, removeJson, SyncedState, SyncStatus, writeJson } from './synced-state';
 
-/** Where the board was kept before sign-in existed. Moved to the first user who opens the board. */
-export const LEGACY_KANBAN_STORAGE_KEY = 'angular-sandbox.kanban.board';
-
-/** Each user's board is cached in `localStorage` under their own key. */
-export function kanbanStorageKey(uid: string): string {
-  return `${LEGACY_KANBAN_STORAGE_KEY}.${uid}`;
-}
-
-/** How long to wait after a change before saving to the cloud, so quick edits are saved together. */
-export const SAVE_DELAY_MS = 400;
-
-/**
- * - `connecting`: loading the board from the cloud.
- * - `synced`: the cloud has every change.
- * - `saving`: changes are on their way to the cloud (or waiting for the connection to return).
- * - `error`: the cloud can't be reached or refused the board; changes are kept in this browser.
- */
-export type SyncStatus = 'connecting' | 'synced' | 'saving' | 'error';
+export { SAVE_DELAY_MS } from './synced-state';
+export type { SyncStatus } from './synced-state';
 
 /** Undoes a change. Returns `false` when it can no longer be undone. */
 export type Undo = () => boolean;
 
 /**
- * Holds the signed-in user's kanban board. Every change is cached in `localStorage` and synced
- * with the user's board in the cloud, merging changes from other tabs and devices.
+ * Holds one of the signed-in user's kanban boards. Every change is cached in `localStorage` and
+ * synced with the board in the cloud, merging changes from other tabs and devices. Once the board
+ * is deleted, it is no longer saved to the cloud.
  *
- * The user is read once, when the store is created: the board is behind sign-in, and signing
- * out reloads the app, so the user can't change while the store exists.
+ * Create it in an injection context, such as a component's; it stops syncing when that context
+ * is destroyed. The user is read once, when the store is created: the board is behind sign-in,
+ * and signing out reloads the app, so the user can't change while the store exists.
  */
-@Injectable({ providedIn: 'root' })
 export class KanbanStore {
   private readonly uid = inject(AuthService).user()?.uid ?? null;
   private readonly connectCloud = inject(KANBAN_CLOUD);
+  private readonly boardList = inject(BoardListStore);
 
-  private readonly state = signal<BoardState>(this.restore());
-  private readonly status = signal<SyncStatus>('connecting');
+  private readonly synced: SyncedState<BoardState>;
 
-  readonly columns = computed(() => this.state().columns);
-  readonly syncStatus = this.status.asReadonly();
+  readonly columns: Signal<KanbanBoard>;
+  readonly syncStatus: Signal<SyncStatus>;
   /** The board with its deletions, e.g. to export it. */
-  readonly boardState = this.state.asReadonly();
+  readonly boardState: Signal<BoardState>;
 
-  private cloud: KanbanCloud | null = null;
-  private saveTimer: ReturnType<typeof setTimeout> | undefined;
-  private saving: Promise<void> = Promise.resolve();
-  private savesInFlight = 0;
-
-  constructor() {
-    let stopWatching = () => {};
-    let destroyed = false;
-    inject(DestroyRef).onDestroy(() => {
-      destroyed = true;
-      clearTimeout(this.saveTimer);
-      stopWatching();
+  constructor(readonly boardId: string) {
+    const uid = this.uid;
+    this.synced = new SyncedState<BoardState>({
+      initial: this.restore(),
+      storageKey: uid && kanbanStorageKey(uid, boardId),
+      connect: uid ? () => this.connectCloud(uid).then((cloud) => cloud.board(boardId)) : null,
+      merge: (local, incoming) => mergeBoards(local, incoming),
+      canSave: () => !this.boardList.isDeleted(boardId),
+      label: 'kanban board',
     });
-    if (!this.uid) {
-      this.status.set('error');
-      return;
-    }
-    this.connectCloud(this.uid)
-      .then((cloud) => {
-        if (destroyed) {
-          return;
-        }
-        this.cloud = cloud;
-        stopWatching = cloud.watch(
-          (remote) => this.receive(remote),
-          (error) => this.fail(error),
-        );
-      })
-      .catch((error: unknown) => this.fail(error));
+    this.boardState = this.synced.value;
+    this.columns = computed(() => this.boardState().columns);
+    this.syncStatus = this.synced.syncStatus;
   }
 
   addColumn(name: string): KanbanColumn {
@@ -142,18 +115,18 @@ export class KanbanStore {
    * as it was before the merge.
    */
   mergeBoard(incoming: BoardState): MergeResult & { undo: Undo } {
-    const before = this.state();
+    const before = this.boardState();
     const result = mergeBoards(before, incoming);
     if (!result.changed) {
       return { ...result, undo: () => false };
     }
     this.set(result.state);
-    const merged = this.state();
+    const merged = this.boardState();
     return {
       ...result,
       undo: () => {
         // Only undo while the board is unchanged, so later edits are never lost silently.
-        if (this.state() !== merged) {
+        if (this.boardState() !== merged) {
           return false;
         }
         this.set(revertTo(before, merged));
@@ -265,58 +238,6 @@ export class KanbanStore {
     };
   }
 
-  /** Merges the board from the cloud into this one, and saves back whatever the cloud lacks. */
-  private receive(remote: BoardState | null): void {
-    const local = this.state();
-    if (remote) {
-      const merged = mergeBoards(local, remote);
-      if (merged.changed) {
-        this.state.set(merged.state);
-        writeState(this.storageKey(), merged.state);
-      }
-    }
-    // Compared by timestamps, so two devices can't keep overwriting each other.
-    const cloudIsBehind = !remote || mergeBoards(remote, local).changed;
-    if (cloudIsBehind) {
-      this.saveSoon(0);
-    } else if (this.saveTimer === undefined && this.savesInFlight === 0) {
-      this.status.set('synced');
-    }
-  }
-
-  private fail(error: unknown): void {
-    console.error('Kanban board sync failed', error);
-    this.status.set('error');
-  }
-
-  /** Saves the board after `delay`. After an error, each new change tries again. */
-  private saveSoon(delay = SAVE_DELAY_MS): void {
-    const cloud = this.cloud;
-    if (!cloud) {
-      // Not connected yet: the first snapshot from the cloud saves whatever it lacks.
-      return;
-    }
-    this.status.set('saving');
-    clearTimeout(this.saveTimer);
-    this.saveTimer = setTimeout(() => {
-      this.saveTimer = undefined;
-      this.savesInFlight++;
-      // One save at a time, always of the latest board.
-      this.saving = this.saving.then(async () => {
-        try {
-          await cloud.save(this.state());
-          this.savesInFlight--;
-          if (this.saveTimer === undefined && this.savesInFlight === 0) {
-            this.status.set('synced');
-          }
-        } catch (error) {
-          this.savesInFlight--;
-          this.fail(error);
-        }
-      });
-    }, delay);
-  }
-
   private locateTask(taskId: string): { column: KanbanColumn; index: number } | null {
     for (const column of this.columns()) {
       const index = column.tasks.findIndex((task) => task.id === taskId);
@@ -346,7 +267,7 @@ export class KanbanStore {
     fn: (board: KanbanBoard) => KanbanBoard,
     deletedIds: readonly string[] = [],
   ): void {
-    const { columns, deleted } = this.state();
+    const { columns, deleted } = this.boardState();
     const deletedAt = timestamp();
     this.set({
       columns: fn(columns),
@@ -359,30 +280,22 @@ export class KanbanStore {
   /** Applies a local change, dropping old deletions, and saves it. */
   private set(state: BoardState): void {
     const deleted = pruneTombstones(state.deleted);
-    if (deleted !== state.deleted) {
-      state = { ...state, deleted };
-    }
-    this.state.set(state);
-    writeState(this.storageKey(), state);
-    this.saveSoon();
-  }
-
-  private storageKey(): string | null {
-    return this.uid && kanbanStorageKey(this.uid);
+    this.synced.set(deleted === state.deleted ? state : { ...state, deleted });
   }
 
   /** The cached board, else the board from before sign-in existed, else the default board. */
   private restore(): BoardState {
-    const key = this.storageKey();
-    const saved = key ? readState(key) : null;
+    const key = this.uid && kanbanStorageKey(this.uid, this.boardId);
+    const saved = key ? parseBoardState(readJson(key)) : null;
     const cached = saved && { ...saved, deleted: pruneTombstones(saved.deleted) };
-    if (cached || !key) {
+    // Only the first board can have been kept before sign-in existed.
+    if (cached || !key || this.boardId !== DEFAULT_BOARD_ID) {
       return cached ?? { columns: defaultBoard(), deleted: {} };
     }
-    const legacy = readState(LEGACY_KANBAN_STORAGE_KEY);
+    const legacy = parseBoardState(readJson(LEGACY_KANBAN_STORAGE_KEY));
     if (legacy) {
-      writeState(key, legacy);
-      removeState(LEGACY_KANBAN_STORAGE_KEY);
+      writeJson(key, legacy);
+      removeJson(LEGACY_KANBAN_STORAGE_KEY);
     }
     return legacy ?? { columns: defaultBoard(), deleted: {} };
   }
@@ -411,31 +324,4 @@ function revertTo(before: BoardState, current: BoardState): BoardState {
       ...Object.fromEntries(added.map((id) => [id, deletedAt])),
     },
   };
-}
-
-function readState(key: string): BoardState | null {
-  try {
-    return parseBoardState(JSON.parse(localStorage.getItem(key) ?? 'null'));
-  } catch {
-    return null;
-  }
-}
-
-// Storage can be unavailable (private mode, quota); the board then still syncs with the cloud.
-function writeState(key: string | null, state: BoardState): void {
-  try {
-    if (key) {
-      localStorage.setItem(key, JSON.stringify(state));
-    }
-  } catch {
-    // Ignore: see above.
-  }
-}
-
-function removeState(key: string): void {
-  try {
-    localStorage.removeItem(key);
-  } catch {
-    // Ignore: see writeState.
-  }
 }

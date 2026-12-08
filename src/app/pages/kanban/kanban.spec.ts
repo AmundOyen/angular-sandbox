@@ -3,9 +3,11 @@ import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { MatDialog } from '@angular/material/dialog';
 import { MatSnackBar } from '@angular/material/snack-bar';
 import { By } from '@angular/platform-browser';
+import { provideRouter } from '@angular/router';
 import { of, Subject } from 'rxjs';
 
 import { AuthService } from '../../auth/auth';
+import { DEFAULT_BOARD_ID } from './board-list';
 import { Kanban } from './kanban';
 import { KanbanStore } from './kanban-store';
 import { FakeKanbanCloud, provideKanbanTesting } from './testing';
@@ -31,6 +33,7 @@ describe('Kanban', () => {
       imports: [Kanban],
       providers: [
         provideKanbanTesting(cloud),
+        provideRouter([]),
         {
           provide: MatDialog,
           useValue: {
@@ -53,10 +56,11 @@ describe('Kanban', () => {
     }).compileComponents();
 
     await TestBed.inject(AuthService).init();
-    store = TestBed.inject(KanbanStore);
     fixture = TestBed.createComponent(Kanban);
+    fixture.componentRef.setInput('boardId', DEFAULT_BOARD_ID);
     element = fixture.nativeElement as HTMLElement;
     await fixture.whenStable();
+    store = fixture.componentInstance.store;
   });
 
   function columnNames(): string[] {
@@ -75,7 +79,7 @@ describe('Kanban', () => {
     const status = () => element.querySelector('.sync-status')!;
     expect(status().getAttribute('data-status')).toBe('connecting');
 
-    cloud.emit(store.boardState());
+    cloud.board().emit(store.boardState());
     await fixture.whenStable();
     expect(status().getAttribute('data-status')).toBe('synced');
     expect(status().textContent).toContain('Saved to your account');
@@ -268,7 +272,7 @@ describe('Kanban', () => {
       element.querySelector<HTMLButtonElement>('.export-board')!.click();
 
       expect(link?.href).toBe('blob:board');
-      expect(link?.download).toMatch(/^kanban-board-\d{4}-\d{2}-\d{2}\.json$/);
+      expect(link?.download).toMatch(/^kanban-my-board-\d{4}-\d{2}-\d{2}\.json$/);
       const file = JSON.parse(await blob!.text());
       expect(file.format).toBe('angular-sandbox.kanban');
       expect(file.columns).toEqual(store.columns());

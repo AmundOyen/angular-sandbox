@@ -1,17 +1,17 @@
 <header class="page-header">
   <div class="intro">
     <div class="title-row">
-      <h1>Kanban</h1>
-      @let sync = syncInfo();
-      <span
-        class="sync-status"
-        role="status"
-        [attr.data-status]="store.syncStatus()"
-        [matTooltip]="sync.label"
+      <a
+        mat-icon-button
+        class="back"
+        routerLink="/kanban"
+        aria-label="All boards"
+        matTooltip="All boards"
       >
-        <mat-icon aria-hidden="true">{{ sync.icon }}</mat-icon>
-        <span class="sync-label">{{ sync.label }}</span>
-      </span>
+        <mat-icon>arrow_back</mat-icon>
+      </a>
+      <h1>{{ board()?.name }}</h1>
+      <kanban-sync-status [status]="store.syncStatus()" />
     </div>
     <p class="hint">
       Drag a column by its handle to reorder it, and drag tasks within and between columns. Click a
@@ -51,6 +51,27 @@
       <mat-icon>add</mat-icon>
       Add column
     </button>
+    @if (board(); as board) {
+      <button
+        mat-icon-button
+        class="board-menu"
+        aria-label="Board actions"
+        matTooltip="Board actions"
+        [matMenuTriggerFor]="boardMenu"
+      >
+        <mat-icon>more_vert</mat-icon>
+      </button>
+      <mat-menu #boardMenu="matMenu" xPosition="before">
+        <button mat-menu-item class="rename-board" (click)="boardActions.renameBoard(board)">
+          <mat-icon>edit</mat-icon>
+          Rename board
+        </button>
+        <button mat-menu-item class="delete-board" (click)="deleteBoard()">
+          <mat-icon>delete</mat-icon>
+          Delete board
+        </button>
+      </mat-menu>
+    }
   </div>
 </header>
 

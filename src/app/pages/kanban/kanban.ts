@@ -7,16 +7,25 @@ import {
   DOCUMENT,
   ElementRef,
   inject,
+  Injector,
+  input,
+  OnInit,
+  runInInjectionContext,
   signal,
 } from '@angular/core';
 import { MatButtonModule } from '@angular/material/button';
 import { MatDialog } from '@angular/material/dialog';
 import { MatIconModule } from '@angular/material/icon';
+import { MatMenuModule } from '@angular/material/menu';
 import { MatSnackBar } from '@angular/material/snack-bar';
 import { MatTooltipModule } from '@angular/material/tooltip';
+import { Router, RouterLink } from '@angular/router';
 
+import { BoardActions } from './board-dialogs';
+import { BoardListStore } from './board-list-store';
 import { KanbanColumn, KanbanTask, parseBoardFile, serializeBoard } from './kanban-board';
-import { KanbanStore, SyncStatus, Undo } from './kanban-store';
+import { KanbanStore, Undo } from './kanban-store';
+import { KanbanSyncStatus } from './sync-status';
 import { TaskDialog, TaskDialogData, TaskDialogResult } from './task-dialog';
 
 /** Focuses and selects an input once it has rendered. */
@@ -37,19 +46,37 @@ export class AutoSelect {
     CdkDrag,
     CdkDragHandle,
     CdkDropList,
+    KanbanSyncStatus,
     MatButtonModule,
     MatIconModule,
+    MatMenuModule,
     MatTooltipModule,
+    RouterLink,
   ],
   selector: 'app-kanban',
   styleUrl: './kanban.scss',
   templateUrl: './kanban.html',
 })
-export class Kanban {
-  protected readonly store = inject(KanbanStore);
+export class Kanban implements OnInit {
+  /** The board to show. Read once: show another board with a new component. */
+  readonly boardId = input.required<string>();
+
+  private readonly injector = inject(Injector);
+  private readonly boardList = inject(BoardListStore);
+  protected readonly boardActions = inject(BoardActions);
+  private readonly router = inject(Router);
   private readonly dialog = inject(MatDialog);
   private readonly snackBar = inject(MatSnackBar);
   private readonly document = inject(DOCUMENT);
+
+  /**
+   * @internal The board's columns and tasks, synced while this component exists. Created once
+   * the board id is known. Exposed for tests.
+   */
+  store!: KanbanStore;
+
+  /** The board's name and id, from the list of boards. */
+  protected readonly board = computed(() => this.boardList.find(this.boardId()));
 
   /** The column whose name is being edited inline. */
   protected readonly renamingId = signal<string | null>(null);
@@ -62,15 +89,26 @@ export class Kanban {
 
   protected readonly taskListId = taskListId;
 
-  protected readonly syncInfo = computed(() => SYNC_INFO[this.store.syncStatus()]);
+  ngOnInit(): void {
+    this.store = runInInjectionContext(this.injector, () => new KanbanStore(this.boardId()));
+  }
 
-  /** Downloads the board as a JSON file named after today's date. */
+  /** Asks before deleting the board, then goes back to the list of boards. */
+  protected deleteBoard(): void {
+    const board = this.board();
+    if (board) {
+      this.boardActions.deleteBoard(board, () => void this.router.navigate(['/kanban']));
+    }
+  }
+
+  /** Downloads the board as a JSON file named after the board and today's date. */
   protected exportBoard(): void {
     const blob = new Blob([serializeBoard(this.store.boardState())], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const link = this.document.createElement('a');
     link.href = url;
-    link.download = `kanban-board-${new Date().toISOString().slice(0, 10)}.json`;
+    const name = slug(this.board()?.name ?? '') || 'board';
+    link.download = `kanban-${name}-${new Date().toISOString().slice(0, 10)}.json`;
     link.click();
     // Revoke after the click has started the download.
     setTimeout(() => URL.revokeObjectURL(url));
@@ -199,13 +237,6 @@ export class Kanban {
   }
 }
 
-const SYNC_INFO: Record<SyncStatus, { icon: string; label: string }> = {
-  connecting: { icon: 'cloud_sync', label: 'Connecting to your account…' },
-  synced: { icon: 'cloud_done', label: 'Saved to your account' },
-  saving: { icon: 'cloud_upload', label: 'Saving…' },
-  error: { icon: 'cloud_off', label: 'Not synced. Changes are kept in this browser.' },
-};
-
 function taskListId(column: KanbanColumn): string {
   return `kanban-tasks-${column.id}`;
 }
@@ -213,4 +244,13 @@ function taskListId(column: KanbanColumn): string {
 /** `3 tasks`, `1 task`, or an empty string for zero. */
 function plural(count: number, noun: string): string {
   return count === 0 ? '' : `${count} ${noun}${count === 1 ? '' : 's'}`;
+}
+
+/** `My first board!` → `my-first-board`, for file names. */
+function slug(name: string): string {
+  return name
+    .normalize('NFKD')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
 }

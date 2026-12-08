@@ -1,0 +1,56 @@
+<header class="page-header">
+  <div class="intro">
+    <div class="title-row">
+      <h1>Kanban</h1>
+      <kanban-sync-status [status]="boardList.syncStatus()" />
+    </div>
+    <p class="hint">
+      Open a board to work on it, or create a new one. Each board has its own link, so you can
+      bookmark it. Your boards are saved to your account and sync across your devices.
+    </p>
+  </div>
+  <div class="header-actions">
+    <button matButton="tonal" class="add-board" (click)="actions.createBoard()">
+      <mat-icon>add</mat-icon>
+      New board
+    </button>
+  </div>
+</header>
+
+@if (boardList.boards().length) {
+  <ul class="boards" aria-label="Boards">
+    @for (board of boardList.boards(); track board.id) {
+      <li class="board" [attr.data-board-id]="board.id">
+        <a class="board-link" [routerLink]="['/kanban', board.id]">
+          <mat-icon aria-hidden="true">view_kanban</mat-icon>
+          <span class="board-name">{{ board.name }}</span>
+        </a>
+        <button
+          mat-icon-button
+          class="board-menu"
+          matTooltip="Board actions"
+          [attr.aria-label]="'Actions for ' + board.name"
+          [matMenuTriggerFor]="boardMenu"
+          [matMenuTriggerData]="{ board }"
+        >
+          <mat-icon>more_vert</mat-icon>
+        </button>
+      </li>
+    }
+  </ul>
+} @else {
+  <p class="no-boards">No boards yet. Create one to get started.</p>
+}
+
+<mat-menu #boardMenu="matMenu" xPosition="before">
+  <ng-template matMenuContent let-board="board">
+    <button mat-menu-item class="rename-board" (click)="actions.renameBoard(board)">
+      <mat-icon>edit</mat-icon>
+      Rename
+    </button>
+    <button mat-menu-item class="delete-board" (click)="actions.deleteBoard(board)">
+      <mat-icon>delete</mat-icon>
+      Delete
+    </button>
+  </ng-template>
+</mat-menu>
