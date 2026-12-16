@@ -15,6 +15,12 @@ const pages: Routes = [
     data: { navIcon: 'view_agenda' },
   },
   {
+    path: 'browser',
+    loadComponent: () => import('./pages/browser/browser').then((m) => m.Browser),
+    title: 'Browser',
+    data: { navIcon: 'public' },
+  },
+  {
     path: 'image-mask',
     loadComponent: () => import('./pages/image-mask/image-mask').then((m) => m.ImageMask),
     title: 'Image mask',

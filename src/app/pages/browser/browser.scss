@@ -1,0 +1,41 @@
+@use '@angular/material' as mat;
+
+// Fills the content area: the toolbar on top and the page below it.
+:host {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  height: 100%;
+}
+
+.toolbar {
+  display: flex;
+  // Top, so the buttons stay level with the address bar when its error line shows.
+  align-items: flex-start;
+  gap: 4px;
+}
+
+.address {
+  flex: 1;
+  min-width: 0;
+  margin-left: 4px;
+
+  @include mat.form-field-overrides(
+    (
+      container-height: 40px,
+      container-vertical-padding: 8px,
+      outlined-container-shape: 20px,
+    )
+  );
+}
+
+iframe {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  box-sizing: border-box;
+  border: 1px solid var(--mat-sys-outline-variant);
+  border-radius: 12px;
+  // Web pages expect a white page behind them, also in dark mode.
+  background: #fff;
+}
