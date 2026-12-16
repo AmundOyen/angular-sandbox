@@ -32,9 +32,9 @@ export function normalizeUrl(input: string): string | null {
 }
 
 /**
- * The browser's own back/forward list. Navigating drops the entries ahead of the current one, like
- * a real browser. Pages the user opens by clicking links inside the frame are not recorded: a
- * cross-origin frame does not reveal its URL.
+ * The browser's own back/forward list. Navigating to a new URL drops the entries ahead of the
+ * current one, like a real browser. Pages the user opens by clicking links inside the frame are not
+ * recorded: a cross-origin frame does not reveal its URL.
  */
 export class BrowserHistory {
   private nextId = 0;
@@ -50,16 +50,24 @@ export class BrowserHistory {
     this.state = signal({ entries: [this.entry(startUrl)], index: 0 });
   }
 
-  /** Opens `url` as a new entry. Opening the current URL again reloads it without adding an entry. */
+  /**
+   * Opens `url` as a new entry, dropping the entries ahead of the current one. Opening the current
+   * URL again reloads it instead, without changing the list.
+   */
   navigate(url: string): void {
     this.state.update(({ entries, index }) => {
-      const kept = entries.slice(0, index + 1);
-      if (kept[index].url === url) {
-        kept[index] = this.entry(url);
-        return { entries: kept, index };
+      if (entries[index].url === url) {
+        // A reload, like a browser's: the entries ahead of the current one are kept.
+        const reloaded = this.entry(url);
+        return { entries: entries.map((entry, i) => (i === index ? reloaded : entry)), index };
       }
-      return { entries: [...kept, this.entry(url)], index: index + 1 };
+      return { entries: [...entries.slice(0, index + 1), this.entry(url)], index: index + 1 };
     });
+  }
+
+  /** Loads the current entry again, without adding an entry. */
+  reload(): void {
+    this.navigate(this.current().url);
   }
 
   back(): void {

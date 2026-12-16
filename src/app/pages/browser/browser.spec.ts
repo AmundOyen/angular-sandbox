@@ -24,6 +24,7 @@ describe('Browser', () => {
   const input = () => element.querySelector<HTMLInputElement>('input')!;
   const back = () => element.querySelector<HTMLButtonElement>('button.back')!;
   const forward = () => element.querySelector<HTMLButtonElement>('button.forward')!;
+  const reload = () => element.querySelector<HTMLButtonElement>('button.reload')!;
 
   async function visit(address: string): Promise<void> {
     input().value = address;
@@ -37,11 +38,12 @@ describe('Browser', () => {
     await fixture.whenStable();
   }
 
-  it('places the back and forward buttons before the address bar', () => {
+  it('places the back, forward and reload buttons before the address bar', () => {
     const controls = [...element.querySelectorAll('.toolbar > *')];
     expect(controls.indexOf(back())).toBe(0);
     expect(controls.indexOf(forward())).toBe(1);
-    expect(controls[2].contains(input())).toBe(true);
+    expect(controls.indexOf(reload())).toBe(2);
+    expect(controls[3].contains(input())).toBe(true);
   });
 
   it('opens the start page', () => {
@@ -76,6 +78,15 @@ describe('Browser', () => {
     await visit(START_PAGE);
     expect(replace).toHaveBeenCalledExactlyOnceWith(START_PAGE);
     expect(back().disabled).toBe(true);
+  });
+
+  it('reloads the current page with the reload button', async () => {
+    await visit('angular.dev');
+    await click(back());
+    replace.mockClear();
+    await click(reload());
+    expect(replace).toHaveBeenCalledExactlyOnceWith(START_PAGE);
+    expect(forward().disabled).toBe(false);
   });
 
   it('shows an error and stays on the page for an invalid address', async () => {

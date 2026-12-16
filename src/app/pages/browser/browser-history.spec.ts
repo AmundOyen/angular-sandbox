@@ -71,4 +71,15 @@ describe('BrowserHistory', () => {
     expect(history.current()).not.toBe(before);
     expect(history.current().id).not.toBe(before.id);
   });
+
+  it('reloads the current entry and keeps the forward entries', () => {
+    const history = new BrowserHistory('https://a.test/');
+    history.navigate('https://b.test/');
+    history.back();
+    const before = history.current();
+    history.reload();
+    expect(history.current().url).toBe('https://a.test/');
+    expect(history.current().id).not.toBe(before.id);
+    expect(history.canGoForward()).toBe(true);
+  });
 });
