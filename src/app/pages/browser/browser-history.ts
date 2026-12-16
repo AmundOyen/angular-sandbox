@@ -32,9 +32,9 @@ export function normalizeUrl(input: string): string | null {
 }
 
 /**
- * The browser's own back/forward list. Navigating to a new URL drops the entries ahead of the current one, like
- * a real browser. Pages the user opens by clicking links inside the frame are not recorded: a
- * cross-origin frame does not reveal its URL.
+ * The browser's own back/forward list. Navigating to a new URL drops the entries ahead of the
+ * current one, like a real browser. Pages the user opens by clicking links inside the frame are not
+ * recorded: a cross-origin frame does not reveal its URL.
  */
 export class BrowserHistory {
   private nextId = 0;
