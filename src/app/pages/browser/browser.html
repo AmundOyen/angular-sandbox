@@ -21,6 +21,16 @@
   >
     <mat-icon>arrow_forward</mat-icon>
   </button>
+  <button
+    mat-icon-button
+    type="button"
+    class="reload"
+    aria-label="Reload"
+    matTooltip="Reload"
+    (click)="history.reload()"
+  >
+    <mat-icon>refresh</mat-icon>
+  </button>
 
   <mat-form-field class="address" appearance="outline" subscriptSizing="dynamic">
     <mat-icon matPrefix>public</mat-icon>
