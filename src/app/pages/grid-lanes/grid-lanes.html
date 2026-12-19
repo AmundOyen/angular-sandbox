@@ -1,0 +1,295 @@
+<h1>Grid lanes</h1>
+<p class="hint lead">
+  The <code>gridLanes</code> directive lays out the children of any element in lanes, each child
+  going where it ends up highest, like bricks in a wall. It uses CSS grid lanes where the browser
+  supports them, and lays them out itself elsewhere. Try the settings, and choose an item to change
+  it.
+</p>
+
+@let s = settings();
+<div class="playground">
+  <div class="controls">
+    <mat-card appearance="outlined">
+      <mat-card-header>
+        <mat-card-title>Layout</mat-card-title>
+      </mat-card-header>
+      <mat-card-content class="fields">
+        <div class="field">
+          <span class="label" id="grid-lanes-mode">Laid out by</span>
+          <mat-button-toggle-group
+            [formField]="fields.settings.mode"
+            hideSingleSelectionIndicator
+            aria-labelledby="grid-lanes-mode"
+            aria-describedby="grid-lanes-mode-hint"
+          >
+            @for (mode of modes; track mode) {
+              <mat-button-toggle [value]="mode">{{ modeLabels[mode] }}</mat-button-toggle>
+            }
+          </mat-button-toggle-group>
+          <span class="hint" id="grid-lanes-mode-hint"
+            >Automatic uses CSS where the browser supports it. CSS alone shows what browsers without
+            support do.</span
+          >
+        </div>
+
+        <div class="field">
+          <span class="label" id="grid-lanes-sizing">Lanes</span>
+          <mat-button-toggle-group
+            [formField]="fields.settings.sizing"
+            hideSingleSelectionIndicator
+            aria-labelledby="grid-lanes-sizing"
+          >
+            @for (sizing of sizings; track sizing) {
+              <mat-button-toggle [value]="sizing">{{ sizingLabels[sizing] }}</mat-button-toggle>
+            }
+          </mat-button-toggle-group>
+        </div>
+
+        @if (s.sizing === 'fill') {
+          <div class="slider">
+            <label for="grid-lanes-min-width">Narrowest lane</label>
+            <output for="grid-lanes-min-width">{{ s.minWidth }} px</output>
+            <mat-slider
+              [min]="limits.minWidth.min"
+              [max]="limits.minWidth.max"
+              [step]="limits.minWidth.step"
+            >
+              <input
+                matSliderThumb
+                id="grid-lanes-min-width"
+                [formField]="fields.settings.minWidth"
+              />
+            </mat-slider>
+          </div>
+        } @else {
+          <div class="slider">
+            <label for="grid-lanes-count">Number of lanes</label>
+            <output for="grid-lanes-count">{{ s.count }}</output>
+            <mat-slider [min]="limits.count.min" [max]="limits.count.max" [step]="1">
+              <input matSliderThumb id="grid-lanes-count" [formField]="fields.settings.count" />
+            </mat-slider>
+          </div>
+        }
+
+        <div class="slider">
+          <label for="grid-lanes-gap">Space between lanes</label>
+          <output for="grid-lanes-gap">{{ s.gap }} px</output>
+          <mat-slider [min]="limits.gap.min" [max]="limits.gap.max" [step]="limits.gap.step">
+            <input matSliderThumb id="grid-lanes-gap" [formField]="fields.settings.gap" />
+          </mat-slider>
+        </div>
+
+        <div class="slider">
+          <label for="grid-lanes-row-gap">Space between items</label>
+          <output for="grid-lanes-row-gap">{{ s.rowGap }} px</output>
+          <mat-slider [min]="limits.gap.min" [max]="limits.gap.max" [step]="limits.gap.step">
+            <input matSliderThumb id="grid-lanes-row-gap" [formField]="fields.settings.rowGap" />
+          </mat-slider>
+        </div>
+
+        <div class="slider">
+          <label for="grid-lanes-tolerance">Tolerance</label>
+          <output for="grid-lanes-tolerance">{{ s.tolerance }} px</output>
+          <mat-slider
+            [min]="limits.tolerance.min"
+            [max]="limits.tolerance.max"
+            [step]="limits.tolerance.step"
+          >
+            <input
+              matSliderThumb
+              id="grid-lanes-tolerance"
+              aria-describedby="grid-lanes-tolerance-hint"
+              [formField]="fields.settings.tolerance"
+            />
+          </mat-slider>
+          <span class="hint" id="grid-lanes-tolerance-hint"
+            >Lanes that differ by no more than this count as equally high, and the item goes in the
+            first of them. More keeps the items in order across.</span
+          >
+        </div>
+
+        <div class="slider">
+          <label for="grid-lanes-width">Width of the preview</label>
+          <output for="grid-lanes-width">{{ s.width }} %</output>
+          <mat-slider [min]="limits.width.min" [max]="limits.width.max" [step]="1">
+            <input matSliderThumb id="grid-lanes-width" [formField]="fields.settings.width" />
+          </mat-slider>
+        </div>
+      </mat-card-content>
+    </mat-card>
+
+    <mat-card appearance="outlined">
+      <mat-card-header>
+        <mat-card-title>Items</mat-card-title>
+        <mat-card-subtitle>{{ items().length }} items</mat-card-subtitle>
+      </mat-card-header>
+      <mat-card-content class="fields">
+        <div class="actions">
+          <button
+            matButton="tonal"
+            type="button"
+            [disabled]="items().length >= maxItems"
+            (click)="add()"
+          >
+            <mat-icon aria-hidden="true">add</mat-icon>
+            Add item
+          </button>
+          <button matButton type="button" [disabled]="items().length < 2" (click)="shuffle()">
+            <mat-icon aria-hidden="true">shuffle</mat-icon>
+            Shuffle
+          </button>
+          <button matButton type="button" (click)="reset()">
+            <mat-icon aria-hidden="true">restart_alt</mat-icon>
+            Reset
+          </button>
+        </div>
+
+        @let index = selectedIndex();
+        @if (index >= 0) {
+          @let item = fields.items[index];
+          <section class="editor" [attr.aria-label]="'Item ' + (index + 1)">
+            <h3 class="editor-title">Item {{ index + 1 }}</h3>
+
+            <div class="field">
+              <span class="label" id="grid-lanes-kind">Element</span>
+              <mat-button-toggle-group
+                [formField]="item.kind"
+                hideSingleSelectionIndicator
+                aria-labelledby="grid-lanes-kind"
+              >
+                @for (kind of kinds; track kind) {
+                  <mat-button-toggle [value]="kind">{{ kindLabels[kind] }}</mat-button-toggle>
+                }
+              </mat-button-toggle-group>
+            </div>
+
+            <div class="slider">
+              <label for="grid-lanes-span">Lanes spanned</label>
+              <output for="grid-lanes-span">{{ item.span().value() }}</output>
+              <mat-slider [min]="limits.span.min" [max]="limits.span.max" [step]="1">
+                <input matSliderThumb id="grid-lanes-span" [formField]="item.span" />
+              </mat-slider>
+            </div>
+
+            @switch (item.kind().value()) {
+              @case ('box') {
+                <div class="slider">
+                  <label for="grid-lanes-height">Height</label>
+                  <output for="grid-lanes-height">{{ item.height().value() }} px</output>
+                  <mat-slider
+                    [min]="limits.height.min"
+                    [max]="limits.height.max"
+                    [step]="limits.height.step"
+                  >
+                    <input matSliderThumb id="grid-lanes-height" [formField]="item.height" />
+                  </mat-slider>
+                </div>
+              }
+              @case ('picture') {
+                <div class="slider">
+                  <label for="grid-lanes-aspect">Height of the picture</label>
+                  <output for="grid-lanes-aspect"
+                    >{{ item.aspect().value() }} % of its width</output
+                  >
+                  <mat-slider
+                    [min]="limits.aspect.min"
+                    [max]="limits.aspect.max"
+                    [step]="limits.aspect.step"
+                  >
+                    <input matSliderThumb id="grid-lanes-aspect" [formField]="item.aspect" />
+                  </mat-slider>
+                </div>
+              }
+              @default {
+                <div class="slider">
+                  <label for="grid-lanes-sample">Length of the text</label>
+                  <output for="grid-lanes-sample">{{ item.sample().value() }}</output>
+                  <mat-slider [min]="limits.sample.min" [max]="limits.sample.max" [step]="1">
+                    <input matSliderThumb id="grid-lanes-sample" [formField]="item.sample" />
+                  </mat-slider>
+                </div>
+              }
+            }
+
+            <div class="actions">
+              <button matButton type="button" (click)="remove(item.id().value())">
+                <mat-icon aria-hidden="true">delete</mat-icon>
+                Remove
+              </button>
+              <button matButton="tonal" type="button" (click)="deselect()">Done</button>
+            </div>
+          </section>
+        } @else {
+          <p class="hint">Choose an item in the preview to change it.</p>
+        }
+      </mat-card-content>
+    </mat-card>
+  </div>
+
+  <section class="preview" aria-label="Preview">
+    <p class="status" aria-live="polite">
+      <mat-icon aria-hidden="true">{{ lanes.supported ? 'check_circle' : 'info' }}</mat-icon>
+      <span>
+        {{ lanes.supported ? supportedText : notSupportedText }}
+        <strong data-testid="rendering"
+          >Laid out by:
+          {{ lanes.rendering() === 'native' ? 'CSS grid lanes' : 'the fallback' }}</strong
+        >
+      </span>
+    </p>
+
+    <div class="frame" [style.width.%]="s.width">
+      <div
+        class="lanes"
+        gridLanes
+        #lanes="gridLanes"
+        [gridLanesMode]="s.mode"
+        [gridLanesCount]="s.sizing === 'count' ? s.count : null"
+        [gridLanesMinWidth]="s.minWidth"
+        [gridLanesGap]="s.gap"
+        [gridLanesRowGap]="s.rowGap"
+        [gridLanesTolerance]="s.tolerance"
+      >
+        @for (item of items(); track item.id; let i = $index) {
+          @let selected = item.id === selectedId();
+          <article
+            class="item"
+            [class.selected]="selected"
+            [style.grid-column]="'span ' + item.span"
+            [style.--hue]="item.hue"
+          >
+            <button
+              type="button"
+              class="item-label"
+              [attr.aria-pressed]="selected"
+              (click)="select(item.id)"
+            >
+              Item {{ i + 1 }}
+            </button>
+            @switch (item.kind) {
+              @case ('box') {
+                <div class="box" [style.height.px]="item.height"></div>
+              }
+              @case ('text') {
+                <p class="text">{{ samples[item.sample - 1] }}</p>
+              }
+              @case ('card') {
+                <mat-card appearance="outlined">
+                  <mat-card-header>
+                    <mat-card-title>A card</mat-card-title>
+                  </mat-card-header>
+                  <mat-card-content>
+                    <p>{{ samples[item.sample - 1] }}</p>
+                  </mat-card-content>
+                </mat-card>
+              }
+              @case ('picture') {
+                <div class="picture" [style.aspect-ratio]="'100 / ' + item.aspect"></div>
+              }
+            }
+          </article>
+        }
+      </div>
+    </div>
+  </section>
+</div>

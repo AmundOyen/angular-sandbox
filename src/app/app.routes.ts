@@ -21,6 +21,12 @@ const pages: Routes = [
     data: { navIcon: 'public' },
   },
   {
+    path: 'grid-lanes',
+    loadComponent: () => import('./pages/grid-lanes/grid-lanes').then((m) => m.GridLanesPage),
+    title: 'Grid lanes',
+    data: { navIcon: 'dashboard' },
+  },
+  {
     path: 'image-mask',
     loadComponent: () => import('./pages/image-mask/image-mask').then((m) => m.ImageMask),
     title: 'Image mask',
